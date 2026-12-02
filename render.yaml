@@ -28,6 +28,6 @@ services:
       - key: INTASEND_SECRET_KEY
         sync: false
       - key: INTASEND_TEST_MODE
-        value: "false"
-      - key: ESCROW_PAYOUTS_ENABLED
         value: "true"
+      - key: ESCROW_PAYOUTS_ENABLED
+        value: "false"

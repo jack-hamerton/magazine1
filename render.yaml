@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: air-hl-web
+    runtime: node
+    region: frankfurt
+    plan: starter
+    buildCommand: npm ci --prefix apps/web && npm run build --prefix apps/web
+    startCommand: npm run start --prefix apps/web
+    healthCheckPath: /healthz
+    domains:
+      - nena-app.co.ke
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: 22.15.0
+      - key: SITE_URL
+        value: https://nena-app.co.ke
+      - key: SUPABASE_URL
+        value: https://xltuwhtjkanzwweewncs.supabase.co
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: ADMIN_BOOTSTRAP_SECRET
+        sync: false
+      - key: INTASEND_PUBLISHABLE_KEY
+        sync: false
+      - key: INTASEND_SECRET_KEY
+        sync: false
+      - key: INTASEND_TEST_MODE
+        value: "false"
+      - key: ESCROW_PAYOUTS_ENABLED
+        value: "true"

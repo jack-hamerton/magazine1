@@ -1,0 +1,12 @@
+node_modules/
+**/node_modules/
+.env
+.env.*
+!.env.example
+**/build/
+**/dist/
+**/.react-router/
+.vercel/
+.render/
+supabase/.temp/
+pb_data/

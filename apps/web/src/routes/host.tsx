@@ -1,0 +1,418 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { ArrowLeft, ArrowRight, BadgeCheck, Building2, Upload } from 'lucide-react';
+import { AccountDialog } from '@/components/home/account-dialog';
+import { stayDestinationGroups } from '@/lib/kenya-destinations';
+import { listingAmenityGroups } from '@/lib/stay-filters';
+import supabase from '@/lib/supabase.client';
+
+type HostProfile = { role: string; host_status: string; email_verified: boolean; phone: string; host_contact_phone: string; host_payout_phone: string };
+type HostListing = { id: string; name: string; category: string; city: string; status: string };
+type HostBooking = { id: string; listing_id: string; listing_name: string; check_in: string; check_out: string; guests: number; status: string };
+type AvailabilityBlock = { id: string; listing_id: string; check_in: string; check_out: string };
+const categories = ['Apartment', 'Villa', 'Hotel', 'Lodge', 'Homestay', 'Tent camp', 'Safari lodge', 'Beach house', 'Event venue', 'Farm stay'];
+const documentMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+const listingMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const hostTownOptions = [...new Set(stayDestinationGroups
+	.filter(group => group.name !== 'Counties')
+	.flatMap(group => group.options.map(option => option.name)))];
+const hostCountyOptions = stayDestinationGroups.find(group => group.name === 'Counties')?.options ?? [];
+type PhotoPreview = { name: string; url: string };
+
+export default function HostPage() {
+	const [profile, setProfile] = useState<HostProfile | null>(null);
+	const [listings, setListings] = useState<HostListing[]>([]);
+	const [bookings, setBookings] = useState<HostBooking[]>([]);
+	const [availabilityBlocks, setAvailabilityBlocks] = useState<AvailabilityBlock[]>([]);
+	const [loading, setLoading] = useState(true);
+	const [error, setError] = useState('');
+	const [notice, setNotice] = useState('');
+	const [showLogin, setShowLogin] = useState(false);
+	const [accountMode, setAccountMode] = useState<'login' | 'signup'>('signup');
+	const [refreshKey, setRefreshKey] = useState(0);
+	const [busy, setBusy] = useState(false);
+	const [photoPreviews, setPhotoPreviews] = useState<PhotoPreview[]>([]);
+	const [payoutPhone, setPayoutPhone] = useState('');
+
+	useEffect(() => () => {
+		photoPreviews.forEach(photo => URL.revokeObjectURL(photo.url));
+	}, [photoPreviews]);
+
+	useEffect(() => {
+		let active = true;
+		const load = async () => {
+			const { data: sessionData } = await supabase.auth.getSession();
+			const user = sessionData.session?.user;
+			if (!user) {
+				if (active) {
+					setShowLogin(true);
+					setLoading(false);
+				}
+				return;
+			}
+			try {
+				const { data: currentUser, error: profileError } = await supabase.from('profiles').select('*').eq('id', user.id).single();
+				if (profileError) throw profileError;
+				const hostProfile: HostProfile = {
+					role: currentUser.role,
+					host_status: currentUser.host_status,
+					email_verified: currentUser.email_verified,
+					phone: currentUser.phone,
+					host_contact_phone: currentUser.host_contact_phone || '',
+					host_payout_phone: currentUser.host_payout_phone || '',
+				};
+				let hostListings: HostListing[] = [];
+				let hostBookings: HostBooking[] = [];
+				if (hostProfile.role === 'host' && hostProfile.host_status === 'approved') {
+					const [listingResult, bookingResult] = await Promise.all([
+						supabase.from('listings').select('id,name,category,city,status')
+							.eq('host_id', currentUser.id).order('created_at', { ascending: false }),
+						supabase.from('bookings')
+							.select('id,listing_id,check_in,check_out,guests,status,listing:listings!inner(name,host_id)')
+							.eq('listing.host_id', currentUser.id)
+							.in('status', ['confirmed', 'checked_in', 'checked_out', 'disputed'])
+							.order('check_in'),
+					]);
+					if (listingResult.error || bookingResult.error) throw listingResult.error || bookingResult.error;
+					hostListings = listingResult.data.map(listing => ({
+						id: listing.id,
+						name: listing.name,
+						category: listing.category,
+						city: listing.city,
+						status: listing.status,
+					}));
+					hostBookings = bookingResult.data.map(booking => ({
+						id: booking.id,
+						listing_id: booking.listing_id,
+						listing_name: booking.listing[0]?.name || 'Property',
+						check_in: booking.check_in,
+						check_out: booking.check_out,
+						guests: booking.guests,
+						status: booking.status,
+					}));
+					if (hostListings.length) {
+						const { data: blocks, error: blockError } = await supabase.from('listing_unavailable_dates')
+							.select('id,listing_id,check_in,check_out,listing:listings!inner(host_id)')
+							.eq('listing.host_id', currentUser.id)
+							.order('check_in');
+						if (blockError) throw blockError;
+						if (active) setAvailabilityBlocks(blocks.map(block => ({
+							id: block.id,
+							listing_id: block.listing_id,
+							check_in: block.check_in,
+							check_out: block.check_out,
+						})));
+					}
+				}
+				if (active) {
+					setProfile(hostProfile);
+					setListings(hostListings);
+					setBookings(hostBookings);
+					setPayoutPhone(hostProfile.host_payout_phone || hostProfile.phone);
+					setLoading(false);
+					setError('');
+				}
+			} catch (loadError) {
+				if (active) {
+					console.error('Supabase host centre load failed:', loadError);
+					setError('Your host centre could not be loaded.');
+					setLoading(false);
+				}
+			}
+		};
+		void load();
+		return () => { active = false; };
+	}, [refreshKey]);
+
+	const savePayoutPhone = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		setBusy(true);
+		setError('');
+		setNotice('');
+		const { data: sessionData } = await supabase.auth.getSession();
+		const token = sessionData.session?.access_token;
+		if (!token) {
+			setShowLogin(true);
+			setBusy(false);
+			return;
+		}
+		try {
+			const response = await fetch('/api/host/payout-phone', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+				body: JSON.stringify({ phone: payoutPhone }),
+			});
+			const result = await response.json() as { error?: string; phone?: string };
+			if (!response.ok) throw new Error(result.error || 'Your M-Pesa payout number could not be saved.');
+			const savedPhone = result.phone || payoutPhone;
+			setPayoutPhone(savedPhone);
+			setProfile(current => current ? { ...current, host_payout_phone: savedPhone } : current);
+			setNotice('Your private M-Pesa payout number has been saved.');
+		} catch (saveError) {
+			setError(saveError instanceof Error ? saveError.message : 'Your M-Pesa payout number could not be saved.');
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const submitHostApplication = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		setBusy(true);
+		setError('');
+		setNotice('');
+		const { data: sessionData } = await supabase.auth.getSession();
+		const token = sessionData.session?.access_token;
+		if (!token) {
+			setShowLogin(true);
+			setBusy(false);
+			return;
+		}
+		const form = new FormData(event.currentTarget);
+		try {
+			const uploads = ['nationalId', 'selfie', 'ownership', 'kraPin'].map(field => form.get(field)).filter((file): file is File => file instanceof File && file.size > 0);
+			if (uploads.some(file => file.size > 10 * 1024 * 1024 || !documentMimeTypes.has(file.type))) {
+				throw new Error('Documents must be JPG, PNG, WebP, or PDF files no larger than 10 MB.');
+			}
+			const response = await fetch('/api/host/apply', {
+				method: 'POST',
+				headers: { Authorization: `Bearer ${token}` },
+				body: form,
+			});
+			const result = await response.json() as { error?: string };
+			if (!response.ok) throw new Error(result.error || 'Host application could not be submitted.');
+			setNotice('Your documents are submitted for review. We will update your host status after verification.');
+			setRefreshKey(value => value + 1);
+		} catch (submitError) {
+			setError(submitError instanceof Error ? submitError.message : 'Host application could not be submitted.');
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const createListing = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		setBusy(true);
+		setError('');
+		setNotice('');
+		const { data: sessionData } = await supabase.auth.getSession();
+		const token = sessionData.session?.access_token;
+		if (!token) {
+			setError('Sign in again before adding a property.');
+			setBusy(false);
+			return;
+		}
+		const form = new FormData(event.currentTarget);
+		const photoField = event.currentTarget.elements.namedItem('photos');
+		if (!(photoField instanceof HTMLInputElement)) {
+			setError('Choose at least five property photos.');
+			setBusy(false);
+			return;
+		}
+		const photos = Array.from(photoField.files ?? []);
+		if (photos.length < 5 || photos.length > 20 || photos.some(file => file.size > 10 * 1024 * 1024 || !listingMimeTypes.has(file.type))) {
+			setError('Add 5–20 JPG, PNG, or WebP photos, each no larger than 10 MB.');
+			setBusy(false);
+			return;
+		}
+		try {
+			if (!String(form.get('name') || '').trim() || !String(form.get('city') || '').trim() || !String(form.get('county') || '').trim()
+				|| !Number.isInteger(Number(form.get('nightlyRate'))) || Number(form.get('nightlyRate')) < 1) {
+				throw new Error('Enter a property name, location, and a valid nightly price.');
+			}
+			const submitResponse = await fetch('/api/listings/submit', {
+				method: 'POST',
+				headers: { Authorization: `Bearer ${token}` },
+				body: form,
+			});
+			const submitResult = await submitResponse.json() as { error?: string };
+			if (!submitResponse.ok) throw new Error(submitResult.error || 'Property was saved as a draft but not submitted.');
+			setNotice('Property submitted for review. It will appear in search after approval.');
+			event.currentTarget.reset();
+			setPhotoPreviews([]);
+			setRefreshKey(value => value + 1);
+		} catch (submitError) {
+			setError(submitError instanceof Error ? submitError.message : 'Property could not be created.');
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const submitDraft = async (listingId: string) => {
+		const { data: sessionData } = await supabase.auth.getSession();
+		const token = sessionData.session?.access_token;
+		if (!token) {
+			setShowLogin(true);
+			return;
+		}
+		setBusy(true);
+		setError('');
+		try {
+			const response = await fetch('/api/listings/submit', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+				body: JSON.stringify({ listingId }),
+			});
+			const result = await response.json() as { error?: string };
+			if (!response.ok) throw new Error(result.error || 'Property could not be submitted.');
+			setNotice('Property submitted for review.');
+			setRefreshKey(value => value + 1);
+		} catch (submitError) {
+			setError(submitError instanceof Error ? submitError.message : 'Property could not be submitted.');
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const blockAvailability = async (event: FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		const { data: sessionData } = await supabase.auth.getSession();
+		if (!sessionData.session) {
+			setShowLogin(true);
+			return;
+		}
+		const form = new FormData(event.currentTarget);
+		const listingId = String(form.get('listingId') || '');
+		const checkIn = String(form.get('checkIn') || '');
+		const checkOut = String(form.get('checkOut') || '');
+		if (!listingId || !checkIn || !checkOut || checkOut <= checkIn) {
+			setError('Choose a property and a valid date range.');
+			return;
+		}
+		setBusy(true);
+		setError('');
+		try {
+			const { error } = await supabase.from('listing_unavailable_dates').insert({
+				listing_id: listingId,
+				check_in: checkIn,
+				check_out: checkOut,
+			});
+			if (error) throw error;
+			setNotice('Unavailable dates saved.');
+			setRefreshKey(value => value + 1);
+		} catch {
+			setError('Those dates could not be blocked. Check the date range and try again.');
+		}
+		setBusy(false);
+	};
+
+	const removeAvailabilityBlock = async (blockId: string) => {
+		setBusy(true);
+		try {
+			const { error } = await supabase.from('listing_unavailable_dates').delete().eq('id', blockId);
+			if (error) throw error;
+			setNotice('Unavailable dates removed.');
+			setAvailabilityBlocks(blocks => blocks.filter(block => block.id !== blockId));
+		} catch {
+			setError('Unavailable dates could not be removed.');
+		}
+		setBusy(false);
+	};
+
+	return <main className="host-page">
+		<header className="host-page-header"><a href="/" className="stay-back"><ArrowLeft size={17}/> AIR H&amp;L</a><span>HOST CENTRE</span></header>
+		<div className="host-page-content">
+			<span className="eyebrow">WELCOME TO HOSTING</span>
+			<h1>Your place has a place here.</h1>
+			<p className="host-page-lede">Share a welcoming stay with travellers exploring Kenya.</p>
+			{loading ? <div className="host-panel">Loading your host centre…</div>
+				: error && !profile ? <div className="host-panel" role="alert">{error}</div>
+					: !profile ? <div className="host-panel">
+						<p>Create an account to apply as a host. After your identity and property documents are approved, you can publish your stay.</p>
+						<button className="primary-btn" onClick={() => { setAccountMode('signup'); setShowLogin(true); }}>Create host account <ArrowRight size={16}/></button>
+						<button className="host-submit-link" onClick={() => { setAccountMode('login'); setShowLogin(true); }}>Already have an account? Sign in</button>
+					</div>
+						: !profile.email_verified ? <div className="host-panel"><h2>Verify your email first</h2><p>Host applications are available after email verification. Check your inbox for the Supabase verification code.</p><button className="primary-btn" onClick={() => setShowLogin(true)}>Account settings <ArrowRight size={16}/></button></div>
+							: profile.host_status !== 'approved' && profile.host_status !== 'suspended' ? <section className="host-panel">
+								<h2>{profile.host_status === 'pending' ? 'Your application is being reviewed.' : 'Become a verified host.'}</h2>
+								<p>{profile.host_status === 'pending' ? 'Our team will review your identity and ownership documents.' : 'Upload your identity and proof of ownership or lease for review.'}</p>
+								{profile.host_status === 'pending' && <p className="host-private-contact">Admin contact phone: {profile.host_contact_phone || profile.phone}. Only you and AIR H&amp;L administrators can see it.</p>}
+								{profile.host_status !== 'pending' && <form className="host-form" onSubmit={submitHostApplication}>
+									<label className="host-form-wide">Admin contact phone<input name="contactPhone" type="tel" autoComplete="tel" placeholder="+254 7XX XXX XXX" defaultValue={profile.host_contact_phone || profile.phone} required/><small>Only you and AIR H&amp;L administrators can see this number.</small></label>
+									<label className="host-form-wide">M-Pesa payout number<input name="payoutPhone" type="tel" autoComplete="tel" placeholder="+254 7XX XXX XXX" defaultValue={profile.host_payout_phone || profile.phone} required/><small>After a guest payment is confirmed, AIR H&amp;L retains 5% of the booking total. An admin sends the remaining 95% to this number and records the M-Pesa receipt. Only you and administrators can see it.</small></label>
+									<label>National ID or passport<input name="nationalId" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required/></label>
+									<label>Selfie<input name="selfie" type="file" accept="image/jpeg,image/png,image/webp" required/></label>
+									<label>Proof type<select name="ownershipType"><option value="ownership">Ownership document</option><option value="lease">Lease agreement</option></select></label>
+									<label>Ownership document or lease<input name="ownership" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required/></label>
+									<label>KRA PIN (optional)<input name="kraPin" type="file" accept="image/jpeg,image/png,image/webp,application/pdf"/></label>
+									<p className="host-privacy-note">Documents are private and only accessible to you and authorized reviewers.</p>
+									<button className="primary-btn" disabled={busy}>{busy ? 'Submitting…' : 'Submit for verification'} <ArrowRight size={16}/></button>
+								</form>}
+							</section>
+								: profile.host_status === 'suspended' ? <section className="host-panel"><h2>Host access is suspended.</h2><p>Please contact AIR H&amp;L support if you believe this is a mistake.</p></section>
+								: <div className="host-dashboard">
+									<div className="host-dashboard-heading"><div><h2><BadgeCheck size={23}/> Verified Host</h2><p>Manage your properties and keep your listings up to date.</p><p className="host-private-contact">Admin contact phone: {profile.host_contact_phone || profile.phone}. Only you and AIR H&amp;L administrators can see it.</p></div><span className="host-status-pill">APPROVED</span></div>
+									<section className="host-panel">
+										<h3><Building2 size={18}/> M-Pesa payout details</h3>
+										<p>For each confirmed guest payment, AIR H&amp;L retains 5% of the booking total and an admin sends the remaining 95% to your payout number after payment is confirmed. The admin records the M-Pesa receipt in the payout queue.</p>
+										<form className="host-form" onSubmit={savePayoutPhone}>
+											<label className="host-form-wide">Host payout number<input type="tel" autoComplete="tel" placeholder="+254 7XX XXX XXX" value={payoutPhone} onChange={event => setPayoutPhone(event.target.value)} required/><small>This number is private to you and AIR H&amp;L administrators.</small></label>
+											<button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Save payout number'} <ArrowRight size={16}/></button>
+										</form>
+									</section>
+									{listings.length > 0 && <section className="host-panel"><h3><Building2 size={18}/> My properties</h3><div className="host-listings">{listings.map(listing => <article key={listing.id}><div><strong>{listing.name}</strong><span>{listing.city} · {listing.category}</span></div><span className={`listing-status status-${listing.status}`}>{listing.status.replace('_', ' ')}</span>{['draft', 'rejected'].includes(listing.status) && <button className="host-submit-link" onClick={() => void submitDraft(listing.id)} disabled={busy}>Submit for review</button>}</article>)}</div></section>}
+									<section className="host-panel">
+										<h3><Building2 size={18}/> Guest bookings</h3>
+										<p>Paid and confirmed bookings reserve their dates so other guests cannot book the same stay.</p>
+										{bookings.length ? <div className="host-listings">{bookings.map(booking => <article key={booking.id}>
+											<div><strong>{booking.listing_name}</strong><span>Check-in {booking.check_in} · Check-out {booking.check_out} · {booking.guests} {booking.guests === 1 ? 'guest' : 'guests'}</span></div>
+											<span className={`listing-status status-${booking.status}`}>{booking.status.replace('_', ' ')}</span>
+										</article>)}</div> : <p>No confirmed guest bookings yet.</p>}
+									</section>
+									{listings.some(listing => listing.status === 'published') && <section className="host-panel">
+										<h3><Building2 size={18}/> Availability calendar</h3>
+										<p>Block dates when a property is not available for guests.</p>
+										<form className="host-form" onSubmit={blockAvailability}>
+											<label>Property<select name="listingId" required>{listings.filter(listing => listing.status === 'published').map(listing => <option value={listing.id} key={listing.id}>{listing.name}</option>)}</select></label>
+											<label>Unavailable from<input name="checkIn" type="date" min={new Date().toISOString().slice(0, 10)} required/></label>
+											<label>Unavailable until<input name="checkOut" type="date" min={new Date().toISOString().slice(0, 10)} required/></label>
+											<button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Block dates'} <ArrowRight size={16}/></button>
+										</form>
+										{availabilityBlocks.length > 0 && <div className="host-listings">{availabilityBlocks.map(block => <article key={block.id}><div><strong>{listings.find(listing => listing.id === block.listing_id)?.name ?? 'Property'}</strong><span>{block.check_in} to {block.check_out}</span></div><button className="host-submit-link" onClick={() => void removeAvailabilityBlock(block.id)} disabled={busy}>Remove</button></article>)}</div>}
+									</section>}
+									<section className="host-panel"><h3><Building2 size={18}/> Add a property</h3><p>Listings need at least five clear photos before they can be reviewed.</p>
+										<form className="host-form host-listing-form" onSubmit={createListing}>
+											<label>Property name<input name="name" required minLength={4} maxLength={120} placeholder="Diani Ocean View Apartment"/></label>
+											<label>Property type<select name="category">{categories.map(item => <option key={item}>{item}</option>)}</select></label>
+											<label>Town or destination<input name="city" list="host-town-options" required maxLength={100} placeholder="e.g. Diani"/></label>
+											<datalist id="host-town-options">{hostTownOptions.map(town => <option value={town} key={town}/>)}</datalist>
+											<label>County<input name="county" list="host-county-options" required maxLength={100} placeholder="e.g. Kwale County"/></label>
+											<datalist id="host-county-options">{hostCountyOptions.map(county => <option value={county.name} key={county.id}/>)}</datalist>
+											<label className="host-form-wide">Description<textarea name="description" rows={4} maxLength={10000}/></label>
+											<label>Bedrooms<input name="bedrooms" type="number" min="0" max="100" defaultValue="1" required/></label>
+											<label>Beds<input name="beds" type="number" min="1" max="100" defaultValue="1" required/></label>
+											<label>Bathrooms<input name="bathrooms" type="number" min="0.5" max="100" step="0.5" defaultValue="1" required/></label>
+											<label>Maximum guests<input name="maxGuests" type="number" min="1" max="50" defaultValue="2" required/></label>
+											<label>Nightly price applies<select name="pricingMode" defaultValue="per_night"><option value="per_night">To the whole property</option><option value="per_guest_night">Per guest</option></select><small>Per guest pricing is multiplied by the number of guests in each booking.</small></label>
+											<label>Nightly rate (KSh)<input name="nightlyRate" type="number" min="1" step="1" required/></label>
+											<label>Weekend rate (KSh)<input name="weekendRate" type="number" min="1" step="1"/></label>
+											<label>Monthly rate (KSh)<input name="monthlyRate" type="number" min="1" step="1"/></label>
+											<p className="host-privacy-note host-form-wide">Weekend and monthly rates use the same pricing option selected above.</p>
+											<fieldset className="host-amenities host-form-wide">
+												<legend>Guest search filters</legend>
+												<p className="host-amenity-help">Select every feature and policy that applies. Guests can use these to find your property.</p>
+												<div className="host-amenity-groups">
+													{listingAmenityGroups.map(group => <details className="host-amenity-group" key={group.name} open={group.name === 'Essentials'}>
+														<summary>{group.name}</summary>
+														<div className="host-amenity-options">{group.options.map(option => <label className="host-amenity-option" key={option}>
+															<input type="checkbox" name="amenities" value={option}/>
+															<span>{option}</span>
+														</label>)}</div>
+													</details>)}
+												</div>
+											</fieldset>
+											<label>Property proof type<select name="ownershipDocumentType" required><option value="ownership">Ownership document</option><option value="lease">Lease agreement</option><option value="other">Supporting document</option></select></label>
+											<label className="host-form-wide">Ownership, lease, or supporting documents<input name="ownershipDocuments" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple required/><small>Upload 1–5 documents, each under 10 MB. These are private and only shared with AIR H&amp;L reviewers.</small></label>
+											<label className="host-form-wide">Property photos (5–20)<input name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple required onChange={event => {
+												const files = Array.from(event.currentTarget.files ?? []);
+												setPhotoPreviews(files.map(file => ({ name: file.name, url: URL.createObjectURL(file) })));
+											}}/><small>{photoPreviews.length ? `${photoPreviews.length} photo${photoPreviews.length === 1 ? '' : 's'} selected. Add 5–20 photos, each no larger than 10 MB.` : 'Select 5–20 JPG, PNG, or WebP photos, each no larger than 10 MB. Include bedrooms, bathrooms, kitchen, living areas, and exterior.'}</small></label>
+											{photoPreviews.length > 0 && <div className="host-photo-previews host-form-wide" aria-label="Selected property photos">{photoPreviews.map((photo, index) => <figure key={`${photo.name}-${index}`}><img src={photo.url} alt={`Selected property photo ${index + 1}`}/><figcaption>{index + 1}. {photo.name}</figcaption></figure>)}</div>}
+											<button className="primary-btn host-form-wide" disabled={busy}>{busy ? <><Upload size={15}/> Saving property…</> : <>Save and submit for review <ArrowRight size={16}/></>}</button>
+										</form>
+									</section>
+								</div>}
+			{error && profile && <div className="host-inline-message error" role="alert">{error}</div>}
+			{notice && <div className="host-inline-message success" role="status">{notice}</div>}
+		</div>
+		{showLogin && <AccountDialog mode={accountMode} hostIntent onMode={setAccountMode} onClose={() => setShowLogin(false)} onSuccess={() => setRefreshKey(value => value + 1)}/>}
+	</main>;
+}

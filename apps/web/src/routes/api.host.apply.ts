@@ -8,7 +8,12 @@ const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'applicat
 export async function action({ request }: Route.ActionArgs) {
 	if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 	const userContext = await getSupabaseUser(request);
-	if (userContext.error) return json({ error: 'Sign in to apply as a host.' }, userContext.error.status ?? 401);
+	if (userContext.error) {
+		const status = userContext.error.status ?? 401;
+		return json({
+			error: status === 503 ? 'Host verification is temporarily unavailable. Please try again later.' : 'Sign in to apply as a host.',
+		}, status);
+	}
 	const user = userContext.data.user;
 	if (!user.email_verified) return json({ error: 'Verify your email address before applying as a host.' }, 403);
 	if (user.host_status === 'approved' || user.host_status === 'pending') {

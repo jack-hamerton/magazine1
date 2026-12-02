@@ -6,13 +6,13 @@ The web app uses Supabase Auth, Postgres, Storage, and Realtime. Render hosts th
 
 1. In the Supabase dashboard for the project configured in `render.yaml`, open **SQL Editor** and apply the migrations in order: `supabase/migrations/20261202010000_air_hl_marketplace.sql`, `supabase/migrations/20261202020000_email_auth.sql`, then `supabase/migrations/20261202030000_expose_postgrest_schemas.sql`. Do not rerun the core migration on an existing database.
 2. In **Project Settings → API Keys**, set the project's URL as `SUPABASE_URL` and its publishable key as `SUPABASE_PUBLISHABLE_KEY`. The publishable key is intended for browser use.
-3. Store the secret key only as Render's private `SUPABASE_SECRET_KEY`. Never use it in a `VITE_` variable, the browser, source control, or chat.
+3. Store the secret key as Render's private `SUPABASE_SECRET_KEY`. For local development, set it in the ignored `apps/web/.env.local` file as `SUPABASE_SECRET_KEY`. Never use it in a `VITE_` variable, the browser, source control, or chat.
 4. In **Authentication → Providers**, enable email and email confirmation, and disable phone sign-in. Keep the **Confirm signup** email template using `{{ .ConfirmationURL }}` so guests verify by opening the email link. Configure the reset-password email template and production SMTP.
 5. Configure the allowed site URL and redirect URLs for `https://nena-app.co.ke/` and `https://nena-app.co.ke/password-reset`. Supabase Auth sends signup confirmation links and password reset emails; the app does not send phone verification SMS.
 6. Configure IntaSend keys in Render. The blueprint defaults to test mode and keeps escrow payouts disabled. After confirming the provider account, settlement settings, callbacks, and an authorized end-to-end test, explicitly switch `INTASEND_TEST_MODE` to `false` and enable `ESCROW_PAYOUTS_ENABLED` for live payments.
 7. Deploy the web service. Render's Free instance spins down after inactivity and may delay the first request by 50 seconds or more; use a paid plan before relying on production traffic. Create the first admin at `/admin` using the server-only `ADMIN_BOOTSTRAP_SECRET`, then remove that secret after the one-time setup. Add future admins from the admin dashboard.
 
-`apps/web/.env.example` contains local variable names and the project's public URL, but no credentials. Copy it to the ignored `apps/web/.env.local` file and fill in rotated credentials there. The Vite configuration loads server-only variables for local development without exposing them to the browser bundle.
+`apps/web/.env.example` contains local variable names and the project's public URL, but no credentials. Copy it to the ignored `apps/web/.env.local` file and fill in credentials there, including the server-only Supabase secret key. The Vite configuration loads server-only variables for local development without exposing them to the browser bundle.
 
 ## Data migration and launch checks
 

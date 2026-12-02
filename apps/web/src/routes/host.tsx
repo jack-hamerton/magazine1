@@ -18,6 +18,14 @@ const hostTownOptions = [...new Set(stayDestinationGroups
 const hostCountyOptions = stayDestinationGroups.find(group => group.name === 'Counties')?.options ?? [];
 type PhotoPreview = { name: string; url: string };
 
+function hostLoadErrorMessage(error: unknown) {
+	const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+	if (code === 'PGRST116') return 'Your AIR H&L profile could not be found. Sign in again; if this continues, your profile needs to be restored in Supabase.';
+	if (code === '42501') return 'Supabase denied access to your profile. The profile access policy may need to be applied.';
+	if (code === '42P01' || code === 'PGRST205') return 'The profiles table is unavailable. Apply the AIR H&L database migrations in Supabase.';
+	return 'Your host centre could not be loaded. Check your connection or sign in again.';
+}
+
 export default function HostPage() {
 	const [profile, setProfile] = useState<HostProfile | null>(null);
 	const [listings, setListings] = useState<HostListing[]>([]);
@@ -40,16 +48,17 @@ export default function HostPage() {
 	useEffect(() => {
 		let active = true;
 		const load = async () => {
-			const { data: sessionData } = await supabase.auth.getSession();
-			const user = sessionData.session?.user;
-			if (!user) {
-				if (active) {
-					setShowLogin(true);
-					setLoading(false);
-				}
-				return;
-			}
 			try {
+				const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+				if (sessionError) throw sessionError;
+				const user = sessionData.session?.user;
+				if (!user) {
+					if (active) {
+						setShowLogin(true);
+						setLoading(false);
+					}
+					return;
+				}
 				const { data: currentUser, error: profileError } = await supabase.from('profiles').select('*').eq('id', user.id).single();
 				if (profileError) throw profileError;
 				const hostProfile: HostProfile = {
@@ -114,7 +123,7 @@ export default function HostPage() {
 			} catch (loadError) {
 				if (active) {
 					console.error('Supabase host centre load failed:', loadError);
-					setError('Your host centre could not be loaded.');
+					setError(hostLoadErrorMessage(loadError));
 					setLoading(false);
 				}
 			}
@@ -159,15 +168,15 @@ export default function HostPage() {
 		setBusy(true);
 		setError('');
 		setNotice('');
-		const { data: sessionData } = await supabase.auth.getSession();
-		const token = sessionData.session?.access_token;
-		if (!token) {
-			setShowLogin(true);
-			setBusy(false);
-			return;
-		}
 		const form = new FormData(event.currentTarget);
 		try {
+			const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+			if (sessionError) throw sessionError;
+			const token = sessionData.session?.access_token;
+			if (!token) {
+				setShowLogin(true);
+				return;
+			}
 			const uploads = ['nationalId', 'selfie', 'ownership', 'kraPin'].map(field => form.get(field)).filter((file): file is File => file instanceof File && file.size > 0);
 			if (uploads.some(file => file.size > 10 * 1024 * 1024 || !documentMimeTypes.has(file.type))) {
 				throw new Error('Documents must be JPG, PNG, WebP, or PDF files no larger than 10 MB.');
@@ -314,7 +323,7 @@ export default function HostPage() {
 			<h1>Your place has a place here.</h1>
 			<p className="host-page-lede">Share a welcoming stay with travellers exploring Kenya.</p>
 			{loading ? <div className="host-panel">Loading your host centre…</div>
-				: error && !profile ? <div className="host-panel" role="alert">{error}</div>
+				: error && !profile ? <div className="host-panel" role="alert">{error}<button className="host-submit-link" onClick={() => { setError(''); setLoading(true); setRefreshKey(value => value + 1); }}>Try again</button><button className="host-submit-link" onClick={() => { setAccountMode('login'); setShowLogin(true); }}>Sign in again</button></div>
 					: !profile ? <div className="host-panel">
 						<p>Create an account to apply as a host. After your identity and property documents are approved, you can publish your stay.</p>
 						<button className="primary-btn" onClick={() => { setAccountMode('signup'); setShowLogin(true); }}>Create host account <ArrowRight size={16}/></button>

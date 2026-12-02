@@ -3,7 +3,7 @@ services:
     name: air-hl-web
     runtime: node
     region: frankfurt
-    plan: starter
+    plan: free
     buildCommand: npm ci --prefix apps/web && npm run build --prefix apps/web
     startCommand: npm run start --prefix apps/web
     healthCheckPath: /healthz

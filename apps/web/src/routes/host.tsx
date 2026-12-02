@@ -20,9 +20,9 @@ type PhotoPreview = { name: string; url: string };
 
 function hostLoadErrorMessage(error: unknown) {
 	const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
-	if (code === 'PGRST116') return 'Your AIR H&L profile could not be found. Sign in again; if this continues, your profile needs to be restored in Supabase.';
+	if (code === 'PGRST116') return 'Your AIR H&L profile could not be found. Sign in again; if this continues, your profile needs to be restored in the website database.';
 	if (code === '42501') return 'Supabase denied access to your profile. The profile access policy may need to be applied.';
-	if (code === '42P01' || code === 'PGRST205') return 'The profiles table is unavailable. Apply the AIR H&L database migrations in Supabase.';
+	if (code === '42P01' || code === 'PGRST205') return 'The profiles table is unavailable. Apply the AIR H&L database migrations in website database.';
 	return 'Your host centre could not be loaded. Check your connection or sign in again.';
 }
 

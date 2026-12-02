@@ -259,7 +259,7 @@ export function MagazineApp() {
           <img className="hero-image" src={imageUrl('photo-1510414842594-a61c69b5ae57', 2200)} alt="A quiet stretch of Kenya's coast at sunrise" />
           <div className="hero-shade" />
           <div className="hero-content">
-            <div className="hero-kicker"><span /> KARIBU KENYA</div>
+            <div className="hero-kicker"><span /> KARIBU AIR H&L</div>
             <h1>Somewhere new.<br /><em>Still feels like home.</em></h1>
             <p>Find a place to land, a host who knows the way, and a little more of Kenya to call your own.</p>
             <a className="hero-link" href="#stays">Find your stay <ArrowRight size={17} /></a>
@@ -344,7 +344,8 @@ export function MagazineApp() {
           <div className="section-heading stays-heading">
             <div><span className="eyebrow">STAYS WITH A STORY</span><h2>Find your kind of Kenya.</h2><p>Thoughtful places, welcoming hosts, and room to make it yours.</p></div>
           </div>
-          <section className="stay-filters" aria-label="Filter stays">
+          <div className="stays-layout">
+            <section className="stay-filters" aria-label="Filter stays">
             <header className="stay-filters-heading">
               <div><h3>Filters</h3><span>{visibleStays.length} {visibleStays.length === 1 ? 'stay matches' : 'stays match'}{activeFilterCount ? ` · ${activeFilterCount} filters active` : ''}</span></div>
               <button type="button" onClick={clearFilters} disabled={activeFilterCount === 0}>Clear all</button>
@@ -408,11 +409,12 @@ export function MagazineApp() {
                 </div>
               </details>
             </div>
-          </section>
-          {search && <div className="results-note"><MapPin size={14} /> Showing stays for <strong>{search}</strong><button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Clear search</button></div>}
-          {listingError ? <div className="no-results"><MapPin size={22} /><h3>Stays are getting ready.</h3><p>{listingError}</p></div>
-          : loadingStays ? <div className="no-results" role="status"><p>Loading available stays…</p></div>
-          : visibleStays.length ? <div className="stay-grid">
+            </section>
+            <div className="stays-results">
+              {search && <div className="results-note"><MapPin size={14} /> Showing stays for <strong>{search}</strong><button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Clear search</button></div>}
+              {listingError ? <div className="no-results"><MapPin size={22} /><h3>Stays are getting ready.</h3><p>{listingError}</p></div>
+              : loadingStays ? <div className="no-results" role="status"><p>Loading available stays…</p></div>
+              : visibleStays.length ? <div className="stay-grid">
             {visibleStays.map(stay => (
               <article className="stay-card" key={stay.id}>
                 <div className="stay-image-wrap">
@@ -436,8 +438,10 @@ export function MagazineApp() {
                 </div>
               </article>
             ))}
-          </div> : <div className="no-results"><MapPin size={22} /><h3>{search ? 'No stays in that search just yet.' : 'No stays are published yet.'}</h3><p>{search ? 'Try another destination or explore all available stays.' : 'New verified listings will appear here as hosts join AIR H&L.'}</p>{search && <button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Show all stays</button>}</div>}
-          <div className="section-bottom-link"><a href="#experiences">There’s more to explore <ArrowRight size={15} /></a></div>
+              </div> : <div className="no-results"><MapPin size={22} /><h3>{search ? 'No stays in that search just yet.' : 'No stays are published yet.'}</h3><p>{search ? 'Try another destination or explore all available stays.' : 'New verified listings will appear here as hosts join AIR H&L.'}</p>{search && <button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Show all stays</button>}</div>}
+              <div className="section-bottom-link"><a href="#experiences">There’s more to explore <ArrowRight size={15} /></a></div>
+            </div>
+          </div>
         </section>
 
         <section className="trust-band">

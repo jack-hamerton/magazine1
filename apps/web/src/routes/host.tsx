@@ -181,11 +181,17 @@ export default function HostPage() {
 			if (uploads.some(file => file.size > 10 * 1024 * 1024 || !documentMimeTypes.has(file.type))) {
 				throw new Error('Documents must be JPG, PNG, WebP, or PDF files no larger than 10 MB.');
 			}
-			const response = await fetch('/api/host/apply', {
-				method: 'POST',
-				headers: { Authorization: `Bearer ${token}` },
-				body: form,
-			});
+			let response: Response;
+			try {
+				response = await fetch('/api/host/apply', {
+					method: 'POST',
+					headers: { Authorization: `Bearer ${token}` },
+					body: form,
+				});
+			} catch (requestError) {
+				console.error('Host application request failed:', requestError instanceof Error ? requestError.message : 'Unknown error');
+				throw new Error('The connection was interrupted. Refresh your host centre and check whether your application is pending before trying again.');
+			}
 			const result = await response.json() as { error?: string };
 			if (!response.ok) throw new Error(result.error || 'Host application could not be submitted.');
 			setNotice('Your documents are submitted for review. We will update your host status after verification.');
@@ -233,8 +239,8 @@ export default function HostPage() {
 				body: form,
 			});
 			const submitResult = await submitResponse.json() as { error?: string };
-			if (!submitResponse.ok) throw new Error(submitResult.error || 'Property was saved as a draft but not submitted.');
-			setNotice('Property submitted for review. It will appear in search after approval.');
+			if (!submitResponse.ok) throw new Error(submitResult.error || 'Property could not be published.');
+			setNotice('Property published and available to guests.');
 			event.currentTarget.reset();
 			setPhotoPreviews([]);
 			setRefreshKey(value => value + 1);
@@ -245,7 +251,7 @@ export default function HostPage() {
 		}
 	};
 
-	const submitDraft = async (listingId: string) => {
+	const publishListing = async (listingId: string) => {
 		const { data: sessionData } = await supabase.auth.getSession();
 		const token = sessionData.session?.access_token;
 		if (!token) {
@@ -261,11 +267,11 @@ export default function HostPage() {
 				body: JSON.stringify({ listingId }),
 			});
 			const result = await response.json() as { error?: string };
-			if (!response.ok) throw new Error(result.error || 'Property could not be submitted.');
-			setNotice('Property submitted for review.');
+			if (!response.ok) throw new Error(result.error || 'Property could not be published.');
+			setNotice('Property published and available to guests.');
 			setRefreshKey(value => value + 1);
 		} catch (submitError) {
-			setError(submitError instanceof Error ? submitError.message : 'Property could not be submitted.');
+			setError(submitError instanceof Error ? submitError.message : 'Property could not be published.');
 		} finally {
 			setBusy(false);
 		}
@@ -333,7 +339,10 @@ export default function HostPage() {
 							: profile.host_status !== 'approved' && profile.host_status !== 'suspended' ? <section className="host-panel">
 								<h2>{profile.host_status === 'pending' ? 'Your application is being reviewed.' : 'Become a verified host.'}</h2>
 								<p>{profile.host_status === 'pending' ? 'Our team will review your identity and ownership documents.' : 'Upload your identity and proof of ownership or lease for review.'}</p>
-								{profile.host_status === 'pending' && <p className="host-private-contact">Admin contact phone: {profile.host_contact_phone || profile.phone}. Only you and AIR H&amp;L administrators can see it.</p>}
+								{profile.host_status === 'pending' && <>
+									<p className="host-private-contact">Admin contact phone: {profile.host_contact_phone || profile.phone}. Only you and AIR H&amp;L administrators can see it.</p>
+									<button type="button" className="host-submit-link" onClick={() => { setLoading(true); setRefreshKey(value => value + 1); }}>Refresh verification status</button>
+								</>}
 								{profile.host_status !== 'pending' && <form className="host-form" onSubmit={submitHostApplication}>
 									<label className="host-form-wide">Admin contact phone<input name="contactPhone" type="tel" autoComplete="tel" placeholder="+254 7XX XXX XXX" defaultValue={profile.host_contact_phone || profile.phone} required/><small>Only you and AIR H&amp;L administrators can see this number.</small></label>
 									<label className="host-form-wide">M-Pesa payout number<input name="payoutPhone" type="tel" autoComplete="tel" placeholder="+254 7XX XXX XXX" defaultValue={profile.host_payout_phone || profile.phone} required/><small>After a guest payment is confirmed, AIR H&amp;L retains 5% of the booking total. An admin sends the remaining 95% to this number and records the M-Pesa receipt. Only you and administrators can see it.</small></label>
@@ -357,7 +366,7 @@ export default function HostPage() {
 											<button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Save payout number'} <ArrowRight size={16}/></button>
 										</form>
 									</section>
-									{listings.length > 0 && <section className="host-panel"><h3><Building2 size={18}/> My properties</h3><div className="host-listings">{listings.map(listing => <article key={listing.id}><div><strong>{listing.name}</strong><span>{listing.city} · {listing.category}</span></div><span className={`listing-status status-${listing.status}`}>{listing.status.replace('_', ' ')}</span>{['draft', 'rejected'].includes(listing.status) && <button className="host-submit-link" onClick={() => void submitDraft(listing.id)} disabled={busy}>Submit for review</button>}</article>)}</div></section>}
+									{listings.length > 0 && <section className="host-panel"><h3><Building2 size={18}/> My properties</h3><div className="host-listings">{listings.map(listing => <article key={listing.id}><div><strong>{listing.name}</strong><span>{listing.city} · {listing.category}</span></div><span className={`listing-status status-${listing.status}`}>{listing.status.replace('_', ' ')}</span>{['draft', 'rejected', 'pending_review'].includes(listing.status) && <button className="host-submit-link" onClick={() => void publishListing(listing.id)} disabled={busy}>Publish property</button>}</article>)}</div></section>}
 									<section className="host-panel">
 										<h3><Building2 size={18}/> Guest bookings</h3>
 										<p>Paid and confirmed bookings reserve their dates so other guests cannot book the same stay.</p>
@@ -377,7 +386,7 @@ export default function HostPage() {
 										</form>
 										{availabilityBlocks.length > 0 && <div className="host-listings">{availabilityBlocks.map(block => <article key={block.id}><div><strong>{listings.find(listing => listing.id === block.listing_id)?.name ?? 'Property'}</strong><span>{block.check_in} to {block.check_out}</span></div><button className="host-submit-link" onClick={() => void removeAvailabilityBlock(block.id)} disabled={busy}>Remove</button></article>)}</div>}
 									</section>}
-									<section className="host-panel"><h3><Building2 size={18}/> Add a property</h3><p>Listings need at least five clear photos before they can be reviewed.</p>
+									<section className="host-panel"><h3><Building2 size={18}/> Add a property</h3><p>Verified hosts can publish multiple properties immediately. Each listing must include at least five clear photos.</p>
 										<form className="host-form host-listing-form" onSubmit={createListing}>
 											<label>Property name<input name="name" required minLength={4} maxLength={120} placeholder="Diani Ocean View Apartment"/></label>
 											<label>Property type<select name="category">{categories.map(item => <option key={item}>{item}</option>)}</select></label>
@@ -415,7 +424,7 @@ export default function HostPage() {
 												setPhotoPreviews(files.map(file => ({ name: file.name, url: URL.createObjectURL(file) })));
 											}}/><small>{photoPreviews.length ? `${photoPreviews.length} photo${photoPreviews.length === 1 ? '' : 's'} selected. Add 5–20 photos, each no larger than 10 MB.` : 'Select 5–20 JPG, PNG, or WebP photos, each no larger than 10 MB. Include bedrooms, bathrooms, kitchen, living areas, and exterior.'}</small></label>
 											{photoPreviews.length > 0 && <div className="host-photo-previews host-form-wide" aria-label="Selected property photos">{photoPreviews.map((photo, index) => <figure key={`${photo.name}-${index}`}><img src={photo.url} alt={`Selected property photo ${index + 1}`}/><figcaption>{index + 1}. {photo.name}</figcaption></figure>)}</div>}
-											<button className="primary-btn host-form-wide" disabled={busy}>{busy ? <><Upload size={15}/> Saving property…</> : <>Save and submit for review <ArrowRight size={16}/></>}</button>
+											<button className="primary-btn host-form-wide" disabled={busy}>{busy ? <><Upload size={15}/> Uploading photos and documents…</> : <>Publish property <ArrowRight size={16}/></>}</button>
 										</form>
 									</section>
 								</div>}

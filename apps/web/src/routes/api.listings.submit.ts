@@ -59,18 +59,40 @@ export async function action({ request }: Route.ActionArgs) {
 		const ownershipPaths: string[] = [];
 		let listingInserted = false;
 		try {
-			for (const photo of photos) {
-				const path = `${user.id}/${listingId}/${crypto.randomUUID()}.${fileExtension(photo)}`;
-				const { error } = await admin.storage.from('listing-photos').upload(path, photo, { contentType: photo.type });
-				if (error) throw error;
-				photoPaths.push(path);
-			}
-			for (const document of ownershipDocuments) {
-				const path = `${user.id}/${listingId}/${crypto.randomUUID()}.${fileExtension(document)}`;
-				const { error } = await admin.storage.from('listing-ownership').upload(path, document, { contentType: document.type });
-				if (error) throw error;
-				ownershipPaths.push(path);
-			}
+			const uploadBatch = async (
+				files: File[],
+				bucket: 'listing-photos' | 'listing-ownership',
+				cleanupPaths: string[],
+			) => {
+				const paths = new Array<string>(files.length);
+				const concurrency = Math.min(4, files.length);
+				let nextIndex = 0;
+				let failed = false;
+				let firstError: unknown;
+				await Promise.all(Array.from({ length: concurrency }, async () => {
+					while (!failed) {
+						const index = nextIndex++;
+						if (index >= files.length) return;
+						const file = files[index];
+						try {
+							const path = `${user.id}/${listingId}/${crypto.randomUUID()}.${fileExtension(file)}`;
+							paths[index] = path;
+							cleanupPaths.push(path);
+							const { error } = await admin.storage.from(bucket).upload(path, file, { contentType: file.type });
+							if (error) throw error;
+						} catch (error) {
+							if (!failed) {
+								failed = true;
+								firstError = error;
+							}
+						}
+					}
+				}));
+				if (failed) throw firstError;
+				return paths;
+			};
+			const submittedPhotoPaths = await uploadBatch(photos, 'listing-photos', photoPaths);
+			const submittedOwnershipPaths = await uploadBatch(ownershipDocuments, 'listing-ownership', ownershipPaths);
 			const { error: listingError } = await admin.from('listings').insert({
 				id: listingId,
 				host_id: user.id,
@@ -88,17 +110,25 @@ export async function action({ request }: Route.ActionArgs) {
 				nightly_rate_kes: nightlyRate,
 				weekend_rate_kes: form.get('weekendRate') ? toInteger('weekendRate', 1, 100000000) : 0,
 				monthly_rate_kes: form.get('monthlyRate') ? toInteger('monthlyRate', 1, 100000000) : 0,
-				photos: photoPaths,
-				status: 'pending_review',
+				photos: submittedPhotoPaths,
+				status: 'draft',
 			});
 			if (listingError) throw listingError;
 			listingInserted = true;
 			const { error: documentError } = await admin.from('listing_ownership_documents').insert({
 				listing_id: listingId,
 				document_type: ownershipDocumentType,
-				document_paths: ownershipPaths,
+				document_paths: submittedOwnershipPaths,
 			});
 			if (documentError) throw documentError;
+			const { data: publishedListing, error: publishError } = await admin.from('listings')
+				.update({ status: 'published' })
+				.eq('id', listingId)
+				.eq('status', 'draft')
+				.select('id')
+				.maybeSingle();
+			if (publishError) throw publishError;
+			if (!publishedListing) throw new Error('Property could not be published.');
 			return json({ submitted: true, listingId }, 201);
 		} catch (error) {
 			if (listingInserted) {
@@ -111,7 +141,7 @@ export async function action({ request }: Route.ActionArgs) {
 			if (documentCleanup?.error) console.error('Ownership document cleanup failed:', documentCleanup.error.message);
 			console.error('Supabase property submission failed:', error instanceof Error ? error.message : 'Unknown error');
 			const invalidInput = error instanceof Error && error.message.startsWith('Invalid ');
-			return json({ error: invalidInput ? error.message : 'Property could not be submitted for review.' }, invalidInput ? 400 : 503);
+			return json({ error: invalidInput ? error.message : 'Property could not be published.' }, invalidInput ? 400 : 503);
 		}
 	}
 
@@ -127,12 +157,12 @@ export async function action({ request }: Route.ActionArgs) {
 		return json({ error: 'Property could not be loaded.' }, 503);
 	}
 	if (!listing || listing.host_id !== user.id) return json({ error: 'You do not own this property.' }, 403);
-	if (listing.status !== 'draft' && listing.status !== 'rejected') return json({ error: 'This property cannot be submitted in its current state.' }, 409);
-	if (!Array.isArray(listing.photos) || listing.photos.length < 5) return json({ error: 'Upload at least five property photos before submitting.' }, 400);
-	const { error: updateError } = await admin.from('listings').update({ status: 'pending_review' }).eq('id', listingId);
+	if (!['draft', 'rejected', 'pending_review'].includes(listing.status)) return json({ error: 'This property cannot be published in its current state.' }, 409);
+	if (!Array.isArray(listing.photos) || listing.photos.length < 5) return json({ error: 'Upload at least five property photos before publishing.' }, 400);
+	const { error: updateError } = await admin.from('listings').update({ status: 'published' }).eq('id', listingId);
 	if (updateError) {
 		console.error('Supabase listing resubmission failed:', updateError.message);
-		return json({ error: 'Property could not be submitted for review.' }, 503);
+		return json({ error: 'Property could not be published.' }, 503);
 	}
 	return json({ submitted: true });
 }

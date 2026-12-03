@@ -10,6 +10,7 @@ import {
   Home,
   MapPin,
   Menu,
+  Phone,
   Search,
   ShieldCheck,
   Star,
@@ -48,6 +49,21 @@ const goodToKnowOptions: GoodToKnow[] = ['Guest favourites', 'Free cancellation'
 
 const imageUrl = (id: string, width: number) =>
   `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
+
+const featuredDestinations = [
+  { name: 'Nairobi', region: 'CITY ESCAPES', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/b/be/Nairobi_skyline_from_Gem_Hotel.jpg/960px-Nairobi_skyline_from_Gem_Hotel.jpg', alt: 'Nairobi skyline from the Gem Hotel', photoTitle: 'Nairobi skyline from Gem Hotel', photographer: 'Daniel Case', source: 'https://commons.wikimedia.org/wiki/File:Nairobi_skyline_from_Gem_Hotel.jpg', license: 'CC BY-SA 4.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+  { name: 'Mombasa', region: 'INDIAN OCEAN COAST', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f0/Mombasa_Island.jpg/960px-Mombasa_Island.jpg', alt: 'Aerial view of Mombasa Island', photoTitle: 'Mombasa Island', photographer: 'Leo Hempstone', source: 'https://commons.wikimedia.org/wiki/File:Mombasa_Island.jpg', license: 'CC0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
+  { name: 'Diani', region: 'BEACH & BREEZE', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/2/2d/Diani_Beach_Ukunda.jpg/960px-Diani_Beach_Ukunda.jpg', alt: 'Diani Beach in Ukunda', photoTitle: 'Diani Beach Ukunda', photographer: 'Lebu Ayiga', source: 'https://commons.wikimedia.org/wiki/File:Diani_Beach_Ukunda.jpg', license: 'CC BY 4.0', licenseUrl: 'https://creativecommons.org/licenses/by/4.0/' },
+  { name: 'Maasai Mara', region: 'WILDLIFE & WILDERNESS', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/f/f3/Zebras_in_Masai_Mara%2C_Kenya.jpg/960px-Zebras_in_Masai_Mara%2C_Kenya.jpg', alt: 'Zebras in the Maasai Mara, Kenya', photoTitle: 'Zebras in Masai Mara, Kenya', photographer: 'PrismaBlau', source: 'https://commons.wikimedia.org/wiki/File:Zebras_in_Masai_Mara,_Kenya.jpg', license: 'CC BY-SA 4.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+  { name: 'Naivasha', region: 'LAKESIDE RETREATS', image: 'https://upload.wikimedia.org/wikipedia/commons/a/a6/Naivasha.jpg', alt: 'Naivasha town, Kenya', photoTitle: 'Naivasha', photographer: 'Rotsee2', source: 'https://commons.wikimedia.org/wiki/File:Naivasha.jpg', license: 'CC BY-SA 3.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/3.0/' },
+  { name: 'Nanyuki', region: 'MOUNTAIN COUNTRY', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/8/87/Nanyuki_main_street.jpg/960px-Nanyuki_main_street.jpg', alt: 'Shops along Nanyuki main street', photoTitle: 'Nanyuki main street', photographer: 'Christiaan Kooyman', source: 'https://commons.wikimedia.org/wiki/File:Nanyuki_main_street.jpg', license: 'CC BY-SA 3.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/3.0/' },
+  { name: 'Malindi', region: 'COASTAL GETAWAYS', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9e/Pillar_of_Vasco_da_Gama.jpg/960px-Pillar_of_Vasco_da_Gama.jpg', alt: 'Vasco da Gama Pillar in Malindi', photoTitle: 'Pillar of Vasco da Gama', photographer: 'Mgiganteus', source: 'https://commons.wikimedia.org/wiki/File:Pillar_of_Vasco_da_Gama.jpg', license: 'CC BY-SA 3.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/3.0/' },
+  { name: 'Watamu', region: 'REEFS & BEACHES', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/8/81/Watamu_Beach%2C_Kenya.JPG/960px-Watamu_Beach%2C_Kenya.JPG', alt: 'Watamu Beach, Kenya', photoTitle: 'Watamu Beach, Kenya', photographer: 'Alsandro', source: 'https://commons.wikimedia.org/wiki/File:Watamu_Beach,_Kenya.JPG', license: 'CC BY-SA 3.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/3.0/' },
+  { name: 'Lamu', region: 'ISLAND HERITAGE', image: 'https://upload.wikimedia.org/wikipedia/commons/2/29/Lamu_Old_Town.jpg', alt: 'Historic Lamu Old Town', photoTitle: 'Lamu Old Town', photographer: 'Almaddy2022', source: 'https://commons.wikimedia.org/wiki/File:Lamu_Old_Town.jpg', license: 'CC BY-SA 4.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+  { name: 'Nakuru', region: 'RIFT VALLEY', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9c/Golden_life_mall%2C_Nakuru.jpg/960px-Golden_life_mall%2C_Nakuru.jpg', alt: 'Golden Life Mall in Nakuru', photoTitle: 'Golden life mall, Nakuru', photographer: 'Leo Hempstone', source: 'https://commons.wikimedia.org/wiki/File:Golden_life_mall,_Nakuru.jpg', license: 'CC0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
+  { name: 'Kisumu', region: 'LAKE VICTORIA', image: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/1/1f/Kisumu_rooftop.jpg/960px-Kisumu_rooftop.jpg', alt: 'Kisumu central business district from a rooftop', photoTitle: 'Kisumu rooftop', photographer: 'Leo Hempstone', source: 'https://commons.wikimedia.org/wiki/File:Kisumu_rooftop.jpg', license: 'CC0', licenseUrl: 'https://creativecommons.org/publicdomain/zero/1.0/' },
+  { name: 'Eldoret', region: 'HIGHLAND COUNTRY', image: 'https://upload.wikimedia.org/wikipedia/commons/5/53/City_of_Champions_Monument%2C_Eldoret.jpg', alt: 'City of Champions monument in Eldoret', photoTitle: 'City of Champions Monument, Eldoret', photographer: 'Alfredo Genza', source: 'https://commons.wikimedia.org/wiki/File:City_of_Champions_Monument,_Eldoret.jpg', license: 'CC BY-SA 4.0', licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+];
 
 function toggleValue<T>(values: T[], value: T) {
   return values.includes(value) ? values.filter(item => item !== value) : [...values, value];
@@ -212,6 +228,15 @@ export function MagazineApp() {
     document.getElementById('stays')?.scrollIntoView({ behavior: 'smooth' });
   };
 
+  const exploreDestination = (destination: string) => {
+    setLocation(destination);
+    setSelectedDestination(null);
+    setSearch(destination);
+    setSearchValidation('');
+    setDestinationOpen(false);
+    document.getElementById('stays')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
   const toggleSaved = (id: string) => {
     setSaved(current => current.includes(id) ? current.filter(item => item !== id) : [...current, id]);
   };
@@ -227,19 +252,17 @@ export function MagazineApp() {
       <header className="site-header">
         <a className="wordmark" href="#home" aria-label="AIR H&L home">
           <span className="wordmark-icon"><Home size={18} strokeWidth={2.5} /></span>
-          <span>AIR <b>H&L</b><small>KENYA, FEELS LIKE HOME</small></span>
+          <span>AIR <b>H&L</b><small>FEELS LIKE HOME</small></span>
         </a>
         <nav className={menuOpen ? 'main-nav is-open' : 'main-nav'} aria-label="Main navigation">
           <a href="#stays" onClick={() => setMenuOpen(false)}>Find stays</a>
           <a href="/host" onClick={() => setMenuOpen(false)}>Become a host</a>
           <a href="/messages" onClick={() => setMenuOpen(false)}>Messages</a>
-          <a href="/messages?support=1" onClick={() => setMenuOpen(false)}>Contact AIR H&amp;L support</a>
           {user?.role === 'admin' && <a href="/admin" onClick={() => setMenuOpen(false)}>Admin dashboard</a>}
           <a href="#experiences" onClick={() => setMenuOpen(false)}>Experiences</a>
           <a href="#help" onClick={() => setMenuOpen(false)}>Help</a>
         </nav>
         <div className="header-actions">
-          <a className="host-link" href="/host">Host your place <ArrowRight size={15} /></a>
           <button
             className="account-button"
             aria-label={authLoading ? 'Loading account' : isAuthenticated ? 'Sign out' : 'Sign in'}
@@ -342,7 +365,7 @@ export function MagazineApp() {
 
         <section className="stays-section section-wrap" id="stays">
           <div className="section-heading stays-heading">
-            <div><span className="eyebrow">STAYS WITH A STORY</span><h2>Find your kind of Kenya.</h2><p>Thoughtful places, welcoming hosts, and room to make it yours.</p></div>
+            <div><span className="eyebrow">STAYS WITH A STORY</span><h2>Find your kind of AIR H&amp;L.</h2><p>Thoughtful places, welcoming hosts, and room to make it yours.</p></div>
           </div>
           <div className="stays-layout">
             <section className="stay-filters" aria-label="Filter stays">
@@ -470,9 +493,31 @@ export function MagazineApp() {
           <div className="section-wrap">
             <div className="section-heading experience-heading">
               <div><span className="eyebrow">MORE THAN A PLACE TO STAY</span><h2>Go a little further.</h2><p>Find experiences that bring you closer to the places and people you came for.</p></div>
-              <a className="text-link" href="mailto:hello@airhl.co.ke?subject=AIR%20H%26L%20experiences">Discover experiences <ArrowRight size={16} /></a>
             </div>
-            <div className="no-results"><p>Verified local experiences will be listed here as they become available.</p></div>
+            <div className="experience-grid destination-grid">
+              {featuredDestinations.map((destination, index) => (
+                <figure className="destination-card" key={destination.name}>
+                  <a
+                    className="experience-card"
+                    href="#stays"
+                    aria-label={`Explore stays in ${destination.name}`}
+                    onClick={event => {
+                      event.preventDefault();
+                      exploreDestination(destination.name);
+                    }}
+                  >
+                    <img src={destination.image} alt={destination.alt} loading="lazy" />
+                    <span className="experience-number">{String(index + 1).padStart(2, '0')} / KENYA</span>
+                    <div><span>{destination.region}</span><h3>{destination.name}</h3></div>
+                    <ArrowRight className="experience-arrow" size={19} />
+                  </a>
+                  <figcaption className="destination-photo-credit">
+                    <a href={destination.source} target="_blank" rel="noreferrer">{destination.photoTitle} · {destination.photographer}</a>
+                    <a href={destination.licenseUrl} target="_blank" rel="noreferrer">{destination.license}</a>
+                  </figcaption>
+                </figure>
+              ))}
+            </div>
           </div>
         </section>
 
@@ -484,6 +529,10 @@ export function MagazineApp() {
             <div><span>03</span><h3>Pay your way</h3><p>The platform is designed around local and international payment options.</p></div>
             <div><span>04</span><h3>Make yourself home</h3><p>Arrive, explore, and share a review after your visit.</p></div>
           </div>
+          <div className="journey-contact">
+            <div><span className="eyebrow">NEED A HAND?</span><p>For help with your trip or account, call our admin:</p></div>
+            <a className="journey-contact-number" href="tel:+254182055532"><Phone size={17} /> +254 182 055 532</a>
+          </div>
         </section>
 
         <section className="closing-cta">
@@ -494,7 +543,7 @@ export function MagazineApp() {
 
       <footer className="site-footer">
         <div className="footer-main">
-          <a className="wordmark footer-wordmark" href="#home"><span className="wordmark-icon"><Home size={18} strokeWidth={2.5} /></span><span>AIR <b>H&L</b><small>KENYA, FEELS LIKE HOME</small></span></a>
+          <a className="wordmark footer-wordmark" href="#home"><span className="wordmark-icon"><Home size={18} strokeWidth={2.5} /></span><span>AIR <b>H&L</b><small>FEELS LIKE HOME</small></span></a>
           <p>Kenya&apos;s home away from home.</p>
           <div className="footer-links"><a href="#stays">Find stays</a><a href="/host">Become a host</a><a href="#experiences">Experiences</a><a href="#help">Help center</a><a href="/admin">Admin sign-in</a></div>
         </div>

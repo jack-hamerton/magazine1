@@ -14,7 +14,7 @@ services:
       - key: NODE_VERSION
         value: 22.15.0
       - key: SITE_URL
-        value: https://nena-app.co.ke
+        value: https://airhl.co.ke
       - key: SUPABASE_URL
         value: https://xltuwhtjkanzwweewncs.supabase.co
       - key: SUPABASE_SECRET_KEY

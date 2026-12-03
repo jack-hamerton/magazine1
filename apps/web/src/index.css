@@ -30,10 +30,9 @@ img { display: block; max-width: 100%; }
 .wordmark b { color: var(--green); }
 .wordmark small { display: block; margin-top: 5px; font-size: 7px; letter-spacing: 1.65px; font-weight: 700; color: var(--muted); }
 .main-nav { display: flex; align-items: center; gap: clamp(20px, 3.2vw, 48px); margin: 0 auto; }
-.main-nav a,.host-link { font-size: 12px; font-weight: 600; transition: color .2s; }
-.main-nav a:hover,.host-link:hover { color: var(--orange); }
+.main-nav a { font-size: 12px; font-weight: 600; transition: color .2s; }
+.main-nav a:hover { color: var(--orange); }
 .header-actions { display: flex; align-items: center; gap: 22px; }
-.host-link { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .account-button { display: flex; align-items: center; gap: 8px; border: 1px solid #dcded7; background: transparent; padding: 9px 13px; border-radius: 24px; font-size: 11px; font-weight: 700; white-space: nowrap; }
 .account-button:hover { border-color: var(--green); color: var(--green); }
 .menu-toggle { display: none; border: 0; background: transparent; padding: 7px; }
@@ -200,6 +199,10 @@ img { display: block; max-width: 100%; }
 .experience-card:after { content: ''; position: absolute; inset: 0; background: linear-gradient(0deg,#17221dcc,transparent 58%); }
 .experience-card img { width: 100%; height: 100%; object-fit: cover; transition: transform .5s; }
 .experience-card:hover img { transform: scale(1.045); }
+.experience-card:focus-visible { outline: 3px solid var(--orange); outline-offset: 3px; }
+.destination-card { min-width: 0; margin: 0; }
+.destination-photo-credit { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 8px; padding-top: 7px; color: var(--muted); font-size: 8px; line-height: 1.4; }
+.destination-photo-credit a { color: var(--green); text-decoration: underline; }
 .experience-number { position: absolute; top: 17px; left: 17px; z-index: 1; color: white; font-size: 8px; letter-spacing: 1.5px; font-weight: 700; }
 .experience-card>div { position: absolute; z-index: 1; left: 20px; bottom: 21px; }
 .experience-card>div span { color: #f0b58d; font-size: 8px; font-weight: 800; letter-spacing: 1.4px; text-transform: uppercase; }
@@ -214,6 +217,10 @@ img { display: block; max-width: 100%; }
 .journey-steps>div>span { color: #b57d56; font-size: 9px; font-weight: 800; letter-spacing: 1px; }
 .journey-steps h3 { margin: 10px 0 6px; font: 600 16px var(--serif); }
 .journey-steps p { max-width: 230px; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.8; }
+.journey-contact { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-top: 8px; padding: 18px 21px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-subtle, #f1efe7); }
+.journey-contact p { margin: 5px 0 0; color: var(--muted); font-size: 10px; line-height: 1.6; }
+.journey-contact-number { display: inline-flex; align-items: center; gap: 9px; padding: 9px 0; color: var(--green); font-size: 15px; font-weight: 800; white-space: nowrap; }
+.journey-contact-number:hover { text-decoration: underline; }
 
 .closing-cta { padding: 59px 10.1%; display: flex; justify-content: space-between; align-items: end; gap: 30px; background: #e8eee7; }
 .closing-cta .eyebrow { color: #678071; }
@@ -256,7 +263,6 @@ img { display: block; max-width: 100%; }
   .site-header { padding: 0 5%; gap: 25px; }
   .main-nav { gap: 19px; }
   .header-actions { gap: 13px; }
-  .host-link { display: none; }
   .search-section { padding: 0 5%; }
   .section-wrap { padding-left: 6%; padding-right: 6%; }
   .stay-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 27px 19px; }
@@ -275,6 +281,7 @@ img { display: block; max-width: 100%; }
   .stay-filter-grid,.filter-amenity-groups { grid-template-columns: 1fr; }
   .stay-filter-amenities { grid-column: auto; }
   .stay-grid { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 24px 18px; }
+  .experience-grid { grid-template-columns: repeat(4,minmax(0,1fr)); }
 }
 @media (max-width: 760px) {
   html { scroll-padding-top: 65px; }
@@ -334,13 +341,14 @@ img { display: block; max-width: 100%; }
   .host-copy h2 { font-size: 52px; }
   .experiences-section { padding: 54px 0 58px; }
   .experience-heading { margin-bottom: 23px; }
-  .experience-grid { grid-template-columns: 1fr; gap: 12px; }
-  .experience-card { height: 255px; }
+  .experience-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+  .experience-card { height: 220px; }
   .journey-section { grid-template-columns: 1fr; gap: 25px; padding-top: 57px; padding-bottom: 62px; }
   .journey-heading h2 { font-size: 47px; }
   .journey-steps { gap: 20px 15px; }
   .journey-steps h3 { font-size: 14px; }
   .journey-steps p { font-size: 9px; }
+  .journey-contact { align-items: flex-start; flex-direction: column; padding: 16px; }
   .closing-cta { align-items: flex-start; flex-direction: column; padding: 43px 22px; gap: 20px; }
   .closing-cta h2 { font-size: 42px; letter-spacing: -1.4px; }
   .site-footer { padding: 34px 22px 17px; }
@@ -355,6 +363,10 @@ img { display: block; max-width: 100%; }
   .stay-image-wrap { aspect-ratio: 1.35; }
   .trust-band { grid-template-columns: 1fr; }
   .trust-item p { max-width: 230px; }
+  .experience-card { height: 190px; }
+  .experience-card>div { left: 12px; bottom: 14px; }
+  .experience-card h3 { font-size: 19px; }
+  .experience-arrow { right: 12px; bottom: 15px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { scroll-behavior: auto !important; animation-duration: .01ms !important; transition-duration: .01ms !important; }

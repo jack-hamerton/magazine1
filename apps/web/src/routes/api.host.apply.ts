@@ -7,7 +7,13 @@ const allowedTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'applicat
 
 export async function action({ request }: Route.ActionArgs) {
 	if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
-	const userContext = await getSupabaseUser(request);
+	let userContext: Awaited<ReturnType<typeof getSupabaseUser>>;
+	try {
+		userContext = await getSupabaseUser(request);
+	} catch (error) {
+		console.error('Supabase host application authentication failed:', error instanceof Error ? error.message : 'Unknown error');
+		return json({ error: 'Host verification is temporarily unavailable. Please refresh and try again.' }, 503);
+	}
 	if (userContext.error) {
 		const status = userContext.error.status ?? 401;
 		return json({
@@ -21,7 +27,13 @@ export async function action({ request }: Route.ActionArgs) {
 	}
 	if (user.host_status === 'suspended') return json({ error: 'Host access is suspended. Contact AIR H&L support.' }, 403);
 
-	const form = await request.formData();
+	let form: FormData;
+	try {
+		form = await request.formData();
+	} catch (error) {
+		console.error('Host verification form parsing failed:', error instanceof Error ? error.message : 'Unknown error');
+		return json({ error: 'The uploaded documents could not be read. Check the files and try again.' }, 400);
+	}
 	const contactPhone = normalizePhone(form.get('contactPhone'));
 	if (!contactPhone) return json({ error: 'Enter an international phone number where AIR H&L administrators can contact you.' }, 400);
 	const payoutPhone = normalizePhone(form.get('payoutPhone'));

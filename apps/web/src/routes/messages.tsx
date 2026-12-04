@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
-import { ArrowLeft, ImagePlus, LifeBuoy, MapPin, Send } from 'lucide-react';
+import { ImagePlus, MapPin, Send } from 'lucide-react';
+import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
 import supabase from '@/lib/supabase.client';
 
@@ -419,11 +420,10 @@ export default function MessagesPage() {
 	};
 
 	return <main className="messages-page">
-		<header className="host-page-header"><a href="/" className="stay-back"><ArrowLeft size={17}/> AIR H&amp;L</a><span>MESSAGES</span></header>
+		<header className="host-page-header"><BrandLogo/><span>MESSAGES</span></header>
 		<div className="messages-layout">
 			<aside className="conversation-list">
 				<h1>{session?.role === 'admin' ? 'Support inbox' : 'Your conversations'}</h1>
-				{session?.role !== 'admin' && <a className="conversation-support-link" href="/messages?support=1"><LifeBuoy size={14}/> Contact AIR H&amp;L support</a>}
 				{loading ? <p>Loading conversations…</p> : conversations.length ? conversations.map(conversation => <button key={conversation.key} className={selectedId === conversation.key ? 'conversation-option active' : 'conversation-option'} onClick={() => setSelectedId(conversation.key)}>
 					<strong>{conversation.kind === 'booking' ? `Booking ${conversation.id.slice(0, 8).toUpperCase()}` : 'AIR H&L Support'}</strong>
 					<span>{conversation.kind === 'booking' ? `${conversation.check_in} – ${conversation.check_out}` : `Chat with ${conversation.other_party_name}`}</span>

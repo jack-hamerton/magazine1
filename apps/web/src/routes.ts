@@ -20,5 +20,6 @@ export default [
 	route('api/bookings/status', 'routes/api.bookings.status.ts'),
 	route('api/payments/checkout', 'routes/api.payments.checkout.ts'),
 	route('api/payments/intasend-webhook', 'routes/api.payments.intasend-webhook.ts'),
+	route('robots.txt', 'routes/robots.txt.ts'),
 	route('sitemap.xml', 'routes/sitemap.xml.ts'),
 ] satisfies RouteConfig;

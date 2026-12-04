@@ -39,12 +39,18 @@ export async function loader({ request }: Route.LoaderArgs) {
 				? admin.from('profiles').select('id,full_name,phone,host_contact_phone,host_payout_phone').in('id', allHostIds)
 				: Promise.resolve({ data: [], error: null }),
 			bookingIds.length
-				? admin.from('bookings').select('id,listing_id,check_in,check_out,guests,total_kes,commission_kes').in('id', bookingIds)
+				? admin.from('bookings').select('id,listing_id,guest_id,check_in,check_out,guests,total_kes,commission_kes').in('id', bookingIds)
 				: Promise.resolve({ data: [], error: null }),
 		]);
 		if (hostsResult.error || bookingsResult.error) throw hostsResult.error || bookingsResult.error;
 		const hosts = new Map((hostsResult.data || []).map(host => [host.id, host]));
 		const bookings = new Map((bookingsResult.data || []).map(booking => [booking.id, booking]));
+		const guestIds = [...new Set((bookingsResult.data || []).map(booking => booking.guest_id))];
+		const { data: guestProfiles, error: guestProfilesError } = guestIds.length
+			? await admin.from('profiles').select('id,full_name,email,phone').in('id', guestIds)
+			: { data: [], error: null };
+		if (guestProfilesError) throw guestProfilesError;
+		const guests = new Map((guestProfiles || []).map(guest => [guest.id, guest]));
 		const listingIds = [...new Set([
 			...listings.map(item => item.id),
 			...(bookingsResult.data || []).map(item => item.listing_id),
@@ -97,10 +103,14 @@ export async function loader({ request }: Route.LoaderArgs) {
 		const serializedPayouts = payouts.map(payout => {
 			const booking = bookings.get(payout.booking_id);
 			const host = hosts.get(payout.host_id);
+			const guest = booking ? guests.get(booking.guest_id) : null;
 			return {
 				id: payout.id,
 				booking_id: payout.booking_id,
 				host_id: payout.host_id,
+				guest_name: guest?.full_name || '',
+				guest_email: guest?.email || '',
+				guest_phone: guest?.phone || '',
 				host_name: host?.full_name || '',
 				payout_phone: host?.host_payout_phone || '',
 				listing_name: booking ? listingNames.get(booking.listing_id) || 'Property' : 'Property',

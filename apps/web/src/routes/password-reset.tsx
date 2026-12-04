@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { ArrowRight } from 'lucide-react';
 import supabase from '@/lib/supabase.client';
+import { takeAuthReturnLocation } from '@/lib/auth-navigation';
 
 export default function PasswordResetPage() {
 	const navigate = useNavigate();
@@ -72,7 +73,7 @@ export default function PasswordResetPage() {
 			</form>}
 			{!ready && error && <p className="form-message" role="alert">{error}</p>}
 			{!ready && !error && <p role="status">Checking your reset link…</p>}
-			{updated && <button className="primary-btn" onClick={() => navigate('/', { replace: true })}>Return to AIR H&amp;L</button>}
+			{updated && <button className="primary-btn" onClick={() => navigate(takeAuthReturnLocation('/'), { replace: true })}>Return to AIR H&amp;L</button>}
 		</section>
 	</main>;
 }

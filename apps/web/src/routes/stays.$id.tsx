@@ -1,9 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useParams, useSearchParams } from 'react-router';
 import { ArrowLeft, ArrowRight, BedDouble, Bath, CalendarDays, MapPin, MessageCircle, ShieldCheck, Star, Users } from 'lucide-react';
+import type { Route } from './+types/stays.$id';
+import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
 import { useAuth } from '@/hooks/use-auth';
 import supabase from '@/lib/supabase.client';
+
+export const meta: Route.MetaFunction = () => [
+	{ title: 'Stay details | AIR H&L' },
+	{ name: 'robots', content: 'noindex,follow' },
+];
 
 type StayDetails = {
 	id: string;
@@ -33,7 +40,7 @@ type PaymentState = 'idle' | 'pending' | 'paid' | 'failed';
 export default function StayPage() {
 	const { id } = useParams();
 	const [searchParams] = useSearchParams();
-	const { user } = useAuth();
+	const { user, isAuthenticated, isLoading: authLoading } = useAuth();
 	const [stay, setStay] = useState<StayDetails | null>(null);
 	const [photos, setPhotos] = useState<string[]>([]);
 	const [reviews, setReviews] = useState<StayReview[]>([]);
@@ -62,18 +69,26 @@ export default function StayPage() {
 	}, [user?.id, user?.phone]);
 
 	useEffect(() => {
+		if (!authLoading && !isAuthenticated) setShowLogin(true);
+	}, [authLoading, isAuthenticated]);
+
+	useEffect(() => {
 		let active = true;
 		const load = async () => {
+			if (authLoading || !isAuthenticated) return;
 			if (!id) {
 				setLoadError('This stay is temporarily unavailable.');
 				return;
 			}
 			try {
-				const { data, error: listingError } = await supabase.from('listings')
-					.select('id,host_id,name,category,description,city,county,latitude,longitude,bedrooms,beds,bathrooms,max_guests,amenities,nightly_rate_kes,pricing_mode,rating_average,review_count,photos')
-					.eq('id', id)
-					.maybeSingle();
+				const { data: listings, error: listingError } = await supabase.rpc('public_listing_search', {
+					p_destination: null,
+					p_guests: null,
+					p_check_in: null,
+					p_check_out: null,
+				});
 				if (listingError) throw listingError;
+				const data = listings?.find((listing: { id: string }) => listing.id === id);
 				if (!data) throw new Error('Stay not found.');
 				const [host, reviewResult] = await Promise.all([
 					supabase.from('host_profiles').select('display_name').eq('host_id', data.host_id).maybeSingle(),
@@ -110,7 +125,7 @@ export default function StayPage() {
 		};
 		void load();
 		return () => { active = false; };
-	}, [id]);
+	}, [authLoading, id, isAuthenticated]);
 
 	useEffect(() => {
 		let active = true;
@@ -207,6 +222,13 @@ export default function StayPage() {
 		}
 	};
 
+	if (authLoading) return <main className="stay-page"><div className="stay-message" role="status">Checking your account…</div></main>;
+	if (!isAuthenticated) return <main className="stay-page">
+		<a className="stay-back" href="/"><ArrowLeft size={17}/> Back to AIR H&amp;L</a>
+		<div className="stay-message" role="status">Sign in to view this stay and continue to booking.</div>
+		{showLogin && <AccountDialog mode="login" onMode={() => undefined} onClose={() => setShowLogin(false)}/>}
+		{!showLogin && <button className="primary-btn" onClick={() => setShowLogin(true)}>Sign in to view stay <ArrowRight size={17}/></button>}
+	</main>;
 	if (loadError) return <main className="stay-page"><a className="stay-back" href="/"><ArrowLeft size={17}/> Back to AIR H&amp;L</a><div className="stay-message" role="alert">{loadError}</div></main>;
 	if (!stay) return <main className="stay-page"><div className="stay-message" role="status">Loading stay details…</div></main>;
 
@@ -217,7 +239,7 @@ export default function StayPage() {
 	return <main className="stay-page">
 		<header className="stay-page-header">
 			<a className="stay-back" href="/"><ArrowLeft size={17}/> AIR H&amp;L</a>
-			<a className="stay-page-wordmark" href="/">AIR <b>H&amp;L</b></a>
+			<BrandLogo className="wordmark stay-page-wordmark" />
 		</header>
 		<div className="stay-page-content">
 			<div className="stay-page-title">

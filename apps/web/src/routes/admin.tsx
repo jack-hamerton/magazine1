@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, BadgeCheck, Building2, FileCheck2, LifeBuoy, LogOut, RefreshCw, UserPlus } from 'lucide-react';
+import { BadgeCheck, Building2, FileCheck2, LifeBuoy, LogOut, RefreshCw, UserPlus } from 'lucide-react';
+import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
 import { useAuth } from '@/hooks/use-auth';
 import supabase from '@/lib/supabase.client';
@@ -7,7 +8,7 @@ import type { AppProfile } from '@/lib/supabase.server';
 
 type Verification = { id: string; host_id: string; document_type: string; created_at: string; contact_phone: string; document_url: string };
 type ListingReview = { id: string; host_id: string; contact_phone: string; name: string; category: string; city: string; county: string; description: string; photos: string[]; ownership_document_type: string; ownership_documents: string[] };
-type PayoutReview = { id: string; booking_id: string; host_id: string; host_name: string; payout_phone: string; listing_name: string; check_in: string; check_out: string; guests: number; total_kes: number; commission_kes: number; amount_kes: number };
+type PayoutReview = { id: string; booking_id: string; host_id: string; guest_name: string; guest_email: string; guest_phone: string; host_name: string; payout_phone: string; listing_name: string; check_in: string; check_out: string; guests: number; total_kes: number; commission_kes: number; amount_kes: number };
 type Queue = { verifications: Verification[]; listings: ListingReview[]; payouts: PayoutReview[] };
 type AdminAccountMode = 'bootstrap' | 'create' | null;
 type AdminAccountFields = { fullName: string; phone: string; email: string; password: string; bootstrapSecret: string };
@@ -226,7 +227,7 @@ export default function AdminPage() {
 	};
 
 	return <main className="admin-page">
-		<header className="host-page-header"><a href="/" className="stay-back"><ArrowLeft size={17}/> AIR H&amp;L</a><span>ADMIN PORTAL</span></header>
+		<header className="host-page-header"><BrandLogo/><span>ADMIN PORTAL</span>{user?.role === 'admin' && <button type="button" className="host-sign-out" onClick={() => void logout()}><LogOut size={15}/> Sign out</button>}</header>
 		<div className="admin-content">
 			<div className="admin-title-row"><div><span className="eyebrow">MARKETPLACE OPERATIONS</span><h1>Admin dashboard</h1><p>Verify hosts, manage existing property reviews, and assist guests.</p></div>{user?.role === 'admin' && <div className="admin-buttons"><button className="admin-create-button" onClick={() => { setAccountMode('create'); setAccountFields(emptyAdminAccount); setAccountError(''); }}><UserPlus size={15}/> Create admin</button><a className="host-contact-button" href="/messages"><LifeBuoy size={16}/> Support inbox</a><button className="admin-refresh" onClick={() => setRefreshKey(value => value + 1)} aria-label="Refresh review queue"><RefreshCw size={17}/></button></div>}</div>
 			{user && user.role !== 'admin' && <div className="host-inline-message error" role="alert">This area is for AIR H&amp;L administrators only. <button className="admin-switch-account" onClick={logout}>Sign out to switch accounts <LogOut size={14}/></button></div>}
@@ -265,9 +266,10 @@ export default function AdminPage() {
 					</article>)}</div> : <p>No property listings are waiting for review.</p>}
 				</section>
 				<section className="host-panel"><h2><Building2 size={20}/> M-Pesa host payouts ({queue.payouts.length})</h2>
-					<p>Send each payout externally after confirming the guest payment, then enter its M-Pesa receipt reference here. The dashboard records the reference; it does not send money or verify the receipt with Daraja.</p>
+					<p>Send each payout externally after confirming the guest payment, then enter its M-Pesa receipt reference here. The dashboard records the reference; it does not send money or verify the receipt with Daraja. Recording a payout removes it from this queue; the property stays published and a new payout appears after its next paid booking.</p>
 					{queue.payouts.length ? <div className="admin-queue">{queue.payouts.map(item => <article key={item.id}>
 						<div className="admin-card-heading"><div><strong>{item.listing_name}</strong><span>Booking {item.booking_id.slice(0, 8).toUpperCase()} · {item.check_in} to {item.check_out} · {item.guests} {item.guests === 1 ? 'guest' : 'guests'}</span><span>{item.host_name || `Host ${item.host_id.slice(0, 8).toUpperCase()}`}</span></div></div>
+						<div className="admin-card-heading"><div><strong>Guest: {item.guest_name || 'Guest'}</strong>{item.guest_email && <span>Email: {item.guest_email}</span>}{item.guest_phone && <span>Phone: {item.guest_phone}</span>}</div></div>
 						<div className="admin-payout-breakdown"><span>Guest payment: KSh {item.total_kes.toLocaleString()}</span><span>AIR H&amp;L 5% commission: KSh {item.commission_kes.toLocaleString()}</span><strong>Send to host: KSh {item.amount_kes.toLocaleString()}</strong></div>
 						<p className={item.payout_phone ? '' : 'admin-missing-payout'}>M-Pesa payout number: {item.payout_phone || 'Not set — ask the host to add one before sending.'}</p>
 						<form className="admin-payout-form" onSubmit={event => void recordPayout(event, item.id)}>

@@ -36,7 +36,12 @@ export function useAuth() {
 		};
 	}, []);
 
-	const logout = async () => { await supabase.auth.signOut(); };
+	const logout = async () => {
+		await supabase.auth.signOut({ scope: 'global' });
+		if (typeof window !== 'undefined') {
+			window.sessionStorage.removeItem('airhl.auth.returnTo');
+		}
+	};
 
 	return { user, isAuthenticated, isLoading, logout };
 }

@@ -1,13 +1,5 @@
 import type { Route } from './+types/sitemap.xml';
 import { siteOrigin } from '@/lib/site-origin.server';
-import { getSupabaseAdmin } from '@/lib/supabase.server';
-
-type SitemapEntry = {
-	path: string;
-	lastmod?: string;
-};
-
-const STATIC_PATHS = ['/'];
 
 function escapeXml(value: string): string {
 	return value
@@ -18,57 +10,11 @@ function escapeXml(value: string): string {
 		.replaceAll("'", '&apos;');
 }
 
-function toLoc(origin: string, path: string): string {
-	return `${origin}${path.startsWith('/') ? path : `/${path}`}`;
-}
-
-function serializeSitemap(origin: string, entries: SitemapEntry[]): string {
-	const urls = entries
-		.map(entry => {
-			const loc = escapeXml(toLoc(origin, entry.path));
-			const lastmod = entry.lastmod
-				? `\n\t\t<lastmod>${escapeXml(entry.lastmod)}</lastmod>`
-				: '';
-
-			return `\t<url>\n\t\t<loc>${loc}</loc>${lastmod}\n\t</url>`;
-		})
-		.join('\n');
-
-	return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`;
-}
-
-/**
- * Public dynamic URLs (blog posts, PDPs, articles).
- * Return `{ path, lastmod }` in the same change that adds a collection.
- * Return `[]` only while the site has no public records; clear those URLs
- * again in the same change that removes the collection.
- */
-async function getDynamicEntries(): Promise<SitemapEntry[]> {
-	const { data: supabase, error: clientError } = await getSupabaseAdmin();
-	if (clientError || !supabase) {
-		console.error('Supabase sitemap client is unavailable:', clientError?.message || 'Unknown error');
-		return [];
-	}
-	const { data, error } = await supabase.from('listings')
-		.select('id,updated_at')
-		.eq('status', 'published')
-		.order('updated_at', { ascending: false })
-		.limit(500);
-	if (error) {
-		console.error('Supabase sitemap listing lookup failed:', error.message);
-		return [];
-	}
-	return (data || []).map(listing => ({ path: `/stays/${listing.id}`, lastmod: listing.updated_at.slice(0, 10) }));
-}
-
 export async function loader({ request }: Route.LoaderArgs) {
 	const origin = siteOrigin(request);
-	const entries: SitemapEntry[] = [
-		...STATIC_PATHS.map(path => ({ path })),
-		...(await getDynamicEntries()),
-	];
+	const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n\t<url>\n\t\t<loc>${escapeXml(origin)}/</loc>\n\t</url>\n</urlset>\n`;
 
-	return new Response(serializeSitemap(origin, entries), {
+	return new Response(sitemap, {
 		headers: {
 			'Content-Type': 'application/xml; charset=utf-8',
 			'Cache-Control': 'public, max-age=3600',

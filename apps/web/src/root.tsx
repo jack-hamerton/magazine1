@@ -10,6 +10,7 @@ import {
 import type { Route } from './+types/root';
 import stylesheet from '@/index.css?url';
 import { siteOrigin } from '@/lib/site-origin.server';
+import { WhatsAppWidget } from '@/components/whatsapp-widget';
 import { HorizonsPreviewScripts } from './horizons-preview-scripts';
 
 export const links: Route.LinksFunction = () => [
@@ -64,6 +65,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 			</head>
 			<body>
 				<div id="root">{children}</div>
+				<WhatsAppWidget />
 				<ScrollRestoration />
 				<Scripts />
 			</body>

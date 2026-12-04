@@ -7,19 +7,19 @@ import {
   ChevronRight,
   ChevronDown,
   Heart,
-  Home,
   MapPin,
   Menu,
-  Phone,
   Search,
   ShieldCheck,
   Star,
   Users,
   X,
 } from 'lucide-react';
+import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
 import { useAuth } from '@/hooks/use-auth';
 import { entireCountryDestination, stayDestinationGroups, type StayDestination } from '@/lib/kenya-destinations';
+import { businessDescription } from '@/lib/site-copy';
 import { amenityGroups, hasAmenity, isGuestFavourite, propertyTypeFilters } from '@/lib/stay-filters';
 
 type Stay = {
@@ -28,19 +28,27 @@ type Stay = {
   city: string;
   county: string;
   category: string;
+  description: string;
   price: number;
   pricingMode: 'per_night' | 'per_guest_night';
   rating: number;
   reviews: number;
   photos: string[];
+  bedrooms: number;
+  beds: number;
+  bathrooms: number;
   maxGuests: number;
   amenities: string[];
 };
 type ListingSearchRow = Omit<Stay, 'photos' | 'price' | 'pricingMode' | 'rating' | 'reviews' | 'maxGuests'> & {
+  description: string;
   nightly_rate_kes: number;
   pricing_mode: 'per_night' | 'per_guest_night';
   rating: number;
   review_count: number;
+  bedrooms: number;
+  beds: number;
+  bathrooms: number;
   max_guests: number;
   photos: string[];
 };
@@ -84,6 +92,7 @@ export function MagazineApp() {
   const [saved, setSaved] = useState<string[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountPanel, setAccountPanel] = useState<'login' | 'signup' | null>(null);
+  const [accountReturnTo, setAccountReturnTo] = useState<string | null>(null);
   const [stays, setStays] = useState<Stay[]>([]);
   const [loadingStays, setLoadingStays] = useState(true);
   const [listingError, setListingError] = useState('');
@@ -120,10 +129,14 @@ export function MagazineApp() {
           city: listing.city,
           county: listing.county,
           category: listing.category,
+          description: listing.description || '',
           price: listing.nightly_rate_kes,
           pricingMode: listing.pricing_mode || 'per_night',
           rating: Number(listing.rating) || 0,
           reviews: Number(listing.review_count) || 0,
+          bedrooms: Number(listing.bedrooms) || 0,
+          beds: Number(listing.beds) || 0,
+          bathrooms: Number(listing.bathrooms) || 0,
           maxGuests: Number(listing.max_guests) || 1,
           amenities: Array.isArray(listing.amenities) ? listing.amenities : [],
           photos: listing.photos.length ? listing.photos : [imageUrl('photo-1510414842594-a61c69b5ae57', 760)],
@@ -141,6 +154,24 @@ export function MagazineApp() {
     void loadListings();
     return () => { active = false; };
   }, [appliedCheckIn, appliedCheckOut, appliedGuests, search]);
+
+  useEffect(() => {
+    if (!stays.some(stay => stay.photos.length > 1)) return;
+
+    const timer = window.setInterval(() => {
+      setActivePhotoIndexes(current => {
+        const next = { ...current };
+        for (const stay of stays) {
+          if (stay.photos.length > 1) {
+            next[stay.id] = ((current[stay.id] ?? 0) + 1) % stay.photos.length;
+          }
+        }
+        return next;
+      });
+    }, 4500);
+
+    return () => window.clearInterval(timer);
+  }, [stays]);
 
   const baseStays = useMemo(() => stays.filter(stay => {
     const matchesLocation = !search || `${stay.city} ${stay.county} ${stay.name}`.toLowerCase().includes(search.toLowerCase());
@@ -246,14 +277,19 @@ export function MagazineApp() {
       [stay.id]: ((current[stay.id] ?? 0) + direction + stay.photos.length) % stay.photos.length,
     }));
   };
+  const stayDetailsUrl = (stay: Stay) =>
+    `/stays/${stay.id}?checkIn=${encodeURIComponent(appliedCheckIn)}&checkOut=${encodeURIComponent(appliedCheckOut)}&guests=${appliedGuests}`;
+  const handleStayClick = (event: React.MouseEvent<HTMLAnchorElement>, stay: Stay) => {
+    if (authLoading || isAuthenticated) return;
+    event.preventDefault();
+    setAccountReturnTo(stayDetailsUrl(stay));
+    setAccountPanel('login');
+  };
 
   return (
     <div className="marketplace">
       <header className="site-header">
-        <a className="wordmark" href="#home" aria-label="AIR H&L home">
-          <span className="wordmark-icon"><Home size={18} strokeWidth={2.5} /></span>
-          <span>AIR <b>H&L</b><small>FEELS LIKE HOME</small></span>
-        </a>
+        <BrandLogo href="#home" />
         <nav className={menuOpen ? 'main-nav is-open' : 'main-nav'} aria-label="Main navigation">
           <a href="#stays" onClick={() => setMenuOpen(false)}>Find stays</a>
           <a href="/host" onClick={() => setMenuOpen(false)}>Become a host</a>
@@ -441,7 +477,7 @@ export function MagazineApp() {
             {visibleStays.map(stay => (
               <article className="stay-card" key={stay.id}>
                 <div className="stay-image-wrap">
-                  <a className="stay-image-link" href={`/stays/${stay.id}?checkIn=${encodeURIComponent(appliedCheckIn)}&checkOut=${encodeURIComponent(appliedCheckOut)}&guests=${appliedGuests}`} aria-label={`View ${stay.name}`}>
+                  <a className="stay-image-link" href={stayDetailsUrl(stay)} onClick={event => handleStayClick(event, stay)} aria-label={`View ${stay.name}`}>
                     <img key={activePhotoIndexes[stay.id] ?? 0} className="stay-image" src={stay.photos[activePhotoIndexes[stay.id] ?? 0]} alt={`${stay.name} photo ${(activePhotoIndexes[stay.id] ?? 0) + 1}`} loading="lazy" />
                   </a>
                   {stay.photos.length > 1 && <>
@@ -455,20 +491,25 @@ export function MagazineApp() {
                   </button>
                 </div>
                 <div className="stay-details">
-                  <div className="stay-title-row"><h3><a href={`/stays/${stay.id}?checkIn=${encodeURIComponent(appliedCheckIn)}&checkOut=${encodeURIComponent(appliedCheckOut)}&guests=${appliedGuests}`}>{stay.name}</a></h3>{stay.reviews ? <span><Star size={14} fill="currentColor" /> {stay.rating.toFixed(1)}</span> : <span className="review-count">New</span>}</div>
+                  <div className="stay-title-row"><h3><a href={stayDetailsUrl(stay)} onClick={event => handleStayClick(event, stay)}>{stay.name}</a></h3>{stay.reviews ? <span><Star size={14} fill="currentColor" /> {stay.rating.toFixed(1)}</span> : <span className="review-count">New</span>}</div>
                   <p className="stay-location"><MapPin size={13} />{stay.city}, {stay.county}</p>
+                  <p className="stay-card-features">{stay.maxGuests} guests · {stay.bedrooms} bedrooms · {stay.beds} beds · {stay.bathrooms} bathrooms</p>
+                  {stay.description && <p className="stay-card-description">{stay.description}</p>}
+                  {stay.amenities.length > 0 && <ul className="stay-card-amenities" aria-label={`${stay.name} amenities`}>
+                    {stay.amenities.slice(0, 3).map(amenity => <li key={amenity}>{amenity}</li>)}
+                    {stay.amenities.length > 3 && <li>+{stay.amenities.length - 3} more</li>}
+                  </ul>}
                   <div className="stay-bottom"><span className="review-count">{stay.reviews ? `${stay.reviews} guest reviews` : stay.category}</span><p><strong>KSh {stay.price.toLocaleString('en-KE')}</strong> <span>{stay.pricingMode === 'per_guest_night' ? '/ guest / night' : '/ night'}</span></p></div>
                 </div>
               </article>
             ))}
               </div> : <div className="no-results"><MapPin size={22} /><h3>{search ? 'No stays in that search just yet.' : 'No stays are published yet.'}</h3><p>{search ? 'Try another destination or explore all available stays.' : 'New verified listings will appear here as hosts join AIR H&L.'}</p>{search && <button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Show all stays</button>}</div>}
-              <div className="section-bottom-link"><a href="#experiences">There’s more to explore <ArrowRight size={15} /></a></div>
             </div>
           </div>
         </section>
 
         <section className="trust-band">
-          <div className="trust-intro"><span className="eyebrow">GOOD TO KNOW</span><h2>Travel well.<br /><em>Feel looked after.</em></h2></div>
+          <div className="trust-intro"><span className="eyebrow">GOOD TO KNOW</span><h2>Travel well.<br /><em>Feel looked after.</em></h2><p>{businessDescription}</p></div>
           <div className="trust-item"><span className="trust-icon"><ShieldCheck size={21} /></span><div><h3>People-first stays</h3><p>Meet local hosts and find the right place for your trip.</p></div></div>
           <div className="trust-item"><span className="trust-icon"><Check size={21} /></span><div><h3>Payments made local</h3><p>Designed for M-Pesa and the ways Kenya moves.</p></div></div>
           <div className="trust-item"><span className="trust-icon"><MapPin size={21} /></span><div><h3>Made for Kenya</h3><p>Discover stays and experiences from coast to country.</p></div></div>
@@ -529,10 +570,6 @@ export function MagazineApp() {
             <div><span>03</span><h3>Pay your way</h3><p>The platform is designed around local and international payment options.</p></div>
             <div><span>04</span><h3>Make yourself home</h3><p>Arrive, explore, and share a review after your visit.</p></div>
           </div>
-          <div className="journey-contact">
-            <div><span className="eyebrow">NEED A HAND?</span><p>For help with your trip or account, call our admin:</p></div>
-            <a className="journey-contact-number" href="tel:+254182055532"><Phone size={17} /> +254 182 055 532</a>
-          </div>
         </section>
 
         <section className="closing-cta">
@@ -543,13 +580,18 @@ export function MagazineApp() {
 
       <footer className="site-footer">
         <div className="footer-main">
-          <a className="wordmark footer-wordmark" href="#home"><span className="wordmark-icon"><Home size={18} strokeWidth={2.5} /></span><span>AIR <b>H&L</b><small>FEELS LIKE HOME</small></span></a>
+          <BrandLogo href="#home" className="wordmark footer-wordmark" />
           <p>Kenya&apos;s home away from home.</p>
-          <div className="footer-links"><a href="#stays">Find stays</a><a href="/host">Become a host</a><a href="#experiences">Experiences</a><a href="#help">Help center</a><a href="/admin">Admin sign-in</a></div>
+          <div className="footer-links"><a href="#stays">Find stays</a><a href="/host">Become a host</a><a href="#experiences">Experiences</a></div>
         </div>
         <div className="footer-bottom"><span>© {new Date().getFullYear()} AIR H&L · Made with Kenya in mind</span><span><ShieldCheck size={14} /> Local stays. Thoughtful travel.</span></div>
       </footer>
-      {(accountPanel === 'login' || accountPanel === 'signup') && <AccountDialog mode={accountPanel} onMode={mode => setAccountPanel(mode)} onClose={() => setAccountPanel(null)} />}
+      {(accountPanel === 'login' || accountPanel === 'signup') && <AccountDialog
+        mode={accountPanel}
+        returnTo={accountReturnTo || undefined}
+        onMode={mode => setAccountPanel(mode)}
+        onClose={() => { setAccountPanel(null); setAccountReturnTo(null); }}
+      />}
     </div>
   );
 }

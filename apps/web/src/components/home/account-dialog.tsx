@@ -1,11 +1,14 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router';
 import { ArrowRight, X } from 'lucide-react';
 import supabase from '@/lib/supabase.client';
+import { getAuthReturnLocation, rememberAuthReturnLocation, takeAuthReturnLocation } from '@/lib/auth-navigation';
 
 type Props = {
 	mode: 'login' | 'signup';
 	hostIntent?: boolean;
 	adminIntent?: boolean;
+	returnTo?: string;
 	onMode: (mode: 'login' | 'signup') => void;
 	onClose: () => void;
 	onSuccess?: () => void;
@@ -18,12 +21,17 @@ function normalizePhone(value: string) {
 	return /^\+[1-9]\d{7,14}$/.test(phone) ? phone : '';
 }
 
-export function AccountDialog({ mode, hostIntent = false, adminIntent = false, onMode, onClose, onSuccess }: Props) {
+export function AccountDialog({ mode, hostIntent = false, adminIntent = false, returnTo, onMode, onClose, onSuccess }: Props) {
+	const navigate = useNavigate();
 	const [error, setError] = useState('');
 	const [busy, setBusy] = useState(false);
 	const [reset, setReset] = useState(false);
 	const [signupStep, setSignupStep] = useState<'details' | 'email-sent'>('details');
 	const [signup, setSignup] = useState<SignupDetails | null>(null);
+
+	useEffect(() => {
+		rememberAuthReturnLocation(returnTo);
+	}, [returnTo]);
 
 	const submit = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
@@ -45,6 +53,8 @@ export function AccountDialog({ mode, hostIntent = false, adminIntent = false, o
 				if (signInError) throw signInError;
 				onSuccess?.();
 				onClose();
+				const returnTo = takeAuthReturnLocation('/');
+				navigate(returnTo, { replace: true });
 				return;
 			}
 			if (signupStep === 'details') {
@@ -60,12 +70,12 @@ export function AccountDialog({ mode, hostIntent = false, adminIntent = false, o
 					password: details.password,
 					options: {
 						data: { full_name: details.name, phone: details.phone, email_verified: false },
-						emailRedirectTo: `${window.location.origin}/`,
+						emailRedirectTo: `${window.location.origin}${getAuthReturnLocation('/')}`,
 					},
 				});
 				if (signupError) throw signupError;
 				if (data.session) {
-					await supabase.auth.signOut();
+					await supabase.auth.signOut({ scope: 'global' });
 					throw new Error('Email confirmation is disabled. Enable email confirmations in Supabase Auth before signing up.');
 				}
 				setSignup({ name: details.name, phone: details.phone, email: details.email });

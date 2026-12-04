@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, ArrowRight, BadgeCheck, Building2, Upload } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { ArrowRight, BadgeCheck, Building2, LogOut, Upload } from 'lucide-react';
+import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
+import { useAuth } from '@/hooks/use-auth';
 import { stayDestinationGroups } from '@/lib/kenya-destinations';
 import { listingAmenityGroups } from '@/lib/stay-filters';
 import supabase from '@/lib/supabase.client';
@@ -27,6 +30,8 @@ function hostLoadErrorMessage(error: unknown) {
 }
 
 export default function HostPage() {
+	const navigate = useNavigate();
+	const { logout } = useAuth();
 	const [profile, setProfile] = useState<HostProfile | null>(null);
 	const [listings, setListings] = useState<HostListing[]>([]);
 	const [bookings, setBookings] = useState<HostBooking[]>([]);
@@ -38,6 +43,7 @@ export default function HostPage() {
 	const [accountMode, setAccountMode] = useState<'login' | 'signup'>('signup');
 	const [refreshKey, setRefreshKey] = useState(0);
 	const [busy, setBusy] = useState(false);
+	const [editingPayoutPhone, setEditingPayoutPhone] = useState(false);
 	const [photoPreviews, setPhotoPreviews] = useState<PhotoPreview[]>([]);
 	const [payoutPhone, setPayoutPhone] = useState('');
 
@@ -155,6 +161,7 @@ export default function HostPage() {
 			const savedPhone = result.phone || payoutPhone;
 			setPayoutPhone(savedPhone);
 			setProfile(current => current ? { ...current, host_payout_phone: savedPhone } : current);
+			setEditingPayoutPhone(false);
 			setNotice('Your private M-Pesa payout number has been saved.');
 		} catch (saveError) {
 			setError(saveError instanceof Error ? saveError.message : 'Your M-Pesa payout number could not be saved.');
@@ -205,30 +212,25 @@ export default function HostPage() {
 
 	const createListing = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
+		const formElement = event.currentTarget;
 		setBusy(true);
 		setError('');
 		setNotice('');
-		const { data: sessionData } = await supabase.auth.getSession();
-		const token = sessionData.session?.access_token;
-		if (!token) {
-			setError('Sign in again before adding a property.');
-			setBusy(false);
-			return;
-		}
-		const form = new FormData(event.currentTarget);
-		const photoField = event.currentTarget.elements.namedItem('photos');
-		if (!(photoField instanceof HTMLInputElement)) {
-			setError('Choose at least five property photos.');
-			setBusy(false);
-			return;
-		}
-		const photos = Array.from(photoField.files ?? []);
-		if (photos.length < 5 || photos.length > 20 || photos.some(file => file.size > 10 * 1024 * 1024 || !listingMimeTypes.has(file.type))) {
-			setError('Add 5–20 JPG, PNG, or WebP photos, each no larger than 10 MB.');
-			setBusy(false);
-			return;
-		}
 		try {
+			const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+			if (sessionError) throw sessionError;
+			const token = sessionData.session?.access_token;
+			if (!token) throw new Error('Sign in again before adding a property.');
+
+			const form = new FormData(formElement);
+			const photoField = formElement.elements.namedItem('photos');
+			if (!(photoField instanceof HTMLInputElement)) {
+				throw new Error('Choose at least five property photos.');
+			}
+			const photos = Array.from(photoField.files ?? []);
+			if (photos.length < 5 || photos.length > 20 || photos.some(file => file.size > 10 * 1024 * 1024 || !listingMimeTypes.has(file.type))) {
+				throw new Error('Add 5–20 JPG, PNG, or WebP photos, each no larger than 10 MB.');
+			}
 			if (!String(form.get('name') || '').trim() || !String(form.get('city') || '').trim() || !String(form.get('county') || '').trim()
 				|| !Number.isInteger(Number(form.get('nightlyRate'))) || Number(form.get('nightlyRate')) < 1) {
 				throw new Error('Enter a property name, location, and a valid nightly price.');
@@ -241,7 +243,7 @@ export default function HostPage() {
 			const submitResult = await submitResponse.json() as { error?: string };
 			if (!submitResponse.ok) throw new Error(submitResult.error || 'Property could not be published.');
 			setNotice('Property published and available to guests.');
-			event.currentTarget.reset();
+			formElement.reset();
 			setPhotoPreviews([]);
 			setRefreshKey(value => value + 1);
 		} catch (submitError) {
@@ -322,8 +324,13 @@ export default function HostPage() {
 		setBusy(false);
 	};
 
+	const signOut = async () => {
+		await logout();
+		navigate('/', { replace: true });
+	};
+
 	return <main className="host-page">
-		<header className="host-page-header"><a href="/" className="stay-back"><ArrowLeft size={17}/> AIR H&amp;L</a><span>HOST CENTRE</span></header>
+		<header className="host-page-header"><BrandLogo/><span>HOST CENTRE</span><button type="button" className="host-sign-out" onClick={() => void signOut()}><LogOut size={15}/> Sign out</button></header>
 		<div className="host-page-content">
 			<span className="eyebrow">WELCOME TO HOSTING</span>
 			<h1>Your place has a place here.</h1>
@@ -361,10 +368,15 @@ export default function HostPage() {
 									<section className="host-panel">
 										<h3><Building2 size={18}/> M-Pesa payout details</h3>
 										<p>For each confirmed guest payment, AIR H&amp;L retains 5% of the booking total and an admin sends the remaining 95% to your payout number after payment is confirmed. The admin records the M-Pesa receipt in the payout queue.</p>
-										<form className="host-form" onSubmit={savePayoutPhone}>
-											<label className="host-form-wide">Host payout number<input type="tel" autoComplete="tel" placeholder="+254 7XX XXX XXX" value={payoutPhone} onChange={event => setPayoutPhone(event.target.value)} required/><small>This number is private to you and AIR H&amp;L administrators.</small></label>
-											<button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Save payout number'} <ArrowRight size={16}/></button>
-										</form>
+										{profile.host_payout_phone && !editingPayoutPhone
+											? <div className="host-payout-saved" role="status">
+												<p>Your payout number is saved and available to the AIR H&amp;L payout team.</p>
+												<button type="button" className="host-submit-link" onClick={() => setEditingPayoutPhone(true)}>Change payout number</button>
+											</div>
+											: <form className="host-form" onSubmit={savePayoutPhone}>
+												<label className="host-form-wide">Host payout number<input type="tel" autoComplete="tel" placeholder="+254 7XX XXX XXX" value={payoutPhone} onChange={event => setPayoutPhone(event.target.value)} required/><small>This number is private to you and AIR H&amp;L administrators.</small></label>
+												<button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Save payout number'} <ArrowRight size={16}/></button>
+											</form>}
 									</section>
 									{listings.length > 0 && <section className="host-panel"><h3><Building2 size={18}/> My properties</h3><div className="host-listings">{listings.map(listing => <article key={listing.id}><div><strong>{listing.name}</strong><span>{listing.city} · {listing.category}</span></div><span className={`listing-status status-${listing.status}`}>{listing.status.replace('_', ' ')}</span>{['draft', 'rejected', 'pending_review'].includes(listing.status) && <button className="host-submit-link" onClick={() => void publishListing(listing.id)} disabled={busy}>Publish property</button>}</article>)}</div></section>}
 									<section className="host-panel">

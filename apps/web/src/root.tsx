@@ -10,6 +10,7 @@ import {
 import type { Route } from './+types/root';
 import stylesheet from '@/index.css?url';
 import { siteOrigin } from '@/lib/site-origin.server';
+import { getSecurityHeaders } from '@/lib/security.server';
 import { WhatsAppWidget } from '@/components/whatsapp-widget';
 import { HorizonsPreviewScripts } from './horizons-preview-scripts';
 
@@ -41,7 +42,12 @@ export function loader({ request }: Route.LoaderArgs) {
 
 	return data(
 		{ origin },
-		{ headers: { Link: `<${origin}/sitemap.xml>; rel="sitemap"; type="application/xml"` } },
+		{
+			headers: {
+				...getSecurityHeaders(),
+				Link: `<${origin}/sitemap.xml>; rel="sitemap"; type="application/xml"`,
+			},
+		},
 	);
 }
 

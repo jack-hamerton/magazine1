@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { getSecurityHeaders } from '@/lib/security.server';
 
 export type AppProfile = {
 	id: string;
@@ -73,12 +74,50 @@ export async function getSupabaseUser(request: Request) {
 }
 
 export function json(data: unknown, status = 200) {
-	return Response.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+	return Response.json(data, {
+		status,
+		headers: { ...getSecurityHeaders(), 'Cache-Control': 'no-store' },
+	});
 }
 
+const MAX_JSON_BODY_BYTES = 64 * 1024;
+
 export async function readJson(request: Request) {
+	const contentLength = request.headers.get('content-length');
+	if (contentLength !== null) {
+		const declaredSize = Number(contentLength);
+		if (!Number.isSafeInteger(declaredSize) || declaredSize < 0 || declaredSize > MAX_JSON_BODY_BYTES) return null;
+	}
+
+	if (!request.body) return null;
+	const reader = request.body.getReader();
+	const chunks: Uint8Array[] = [];
+	let totalBytes = 0;
+
 	try {
-		const value: unknown = await request.json();
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			totalBytes += value.byteLength;
+			if (totalBytes > MAX_JSON_BODY_BYTES) {
+				await reader.cancel();
+				return null;
+			}
+			chunks.push(value);
+		}
+	} catch {
+		return null;
+	}
+
+	const body = new Uint8Array(totalBytes);
+	let offset = 0;
+	for (const chunk of chunks) {
+		body.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+
+	try {
+		const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body));
 		if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
 		return value as Record<string, unknown>;
 	} catch {

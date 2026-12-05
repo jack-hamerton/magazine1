@@ -1,4 +1,5 @@
 import type { Route } from './+types/robots.txt';
+import { getSecurityHeaders } from '@/lib/security.server';
 import { siteOrigin } from '@/lib/site-origin.server';
 
 export function loader({ request }: Route.LoaderArgs) {
@@ -17,6 +18,7 @@ export function loader({ request }: Route.LoaderArgs) {
 
 	return new Response(robots, {
 		headers: {
+			...getSecurityHeaders(),
 			'Content-Type': 'text/plain; charset=utf-8',
 			'Cache-Control': 'public, max-age=3600',
 		},

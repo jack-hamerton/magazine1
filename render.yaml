@@ -23,11 +23,19 @@ services:
         sync: false
       - key: ADMIN_BOOTSTRAP_SECRET
         sync: false
-      - key: INTASEND_PUBLISHABLE_KEY
+      - key: DARAJA_CONSUMER_KEY
         sync: false
-      - key: INTASEND_SECRET_KEY
+      - key: DARAJA_CONSUMER_SECRET
         sync: false
-      - key: INTASEND_TEST_MODE
+      - key: DARAJA_SHORTCODE
+        sync: false
+      - key: DARAJA_PASSKEY
+        sync: false
+      - key: DARAJA_TRANSACTION_TYPE
+        value: CustomerPayBillOnline
+      - key: DARAJA_CALLBACK_URL
+        sync: false
+      - key: DARAJA_TEST_MODE
         value: "true"
       - key: ESCROW_PAYOUTS_ENABLED
         value: "false"

@@ -1,10 +1,5 @@
 import type { Route } from './+types/api.payments.checkout';
-import {
-	createIntaSendPayment,
-	getIntaSendCheckoutId,
-	getIntaSendCheckoutUrl,
-	getIntaSendInvoiceId,
-} from '@/lib/intasend.server';
+import { assertDarajaConfiguration, DarajaAuthorizationError, requestStkPush } from '@/lib/daraja.server';
 import { getSupabaseAdmin, getSupabaseUser, json, readJson } from '@/lib/supabase.server';
 import { normalizePhone } from '@/lib/phone.server';
 
@@ -15,15 +10,21 @@ export async function action({ request }: Route.ActionArgs) {
 	const user = userContext.data.user;
 	const body = await readJson(request);
 	const bookingId = typeof body?.bookingId === 'string' ? body.bookingId : '';
-	const method = body?.method;
-	if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(bookingId) || (method !== 'mpesa_stk' && method !== 'checkout')) {
-		return json({ error: 'Choose a booking and a supported payment method.' }, 400);
+	if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(bookingId)) {
+		return json({ error: 'Choose a valid booking before paying.' }, 400);
 	}
-	if (process.env.INTASEND_TEST_MODE === 'false' && process.env.ESCROW_PAYOUTS_ENABLED !== 'true') {
+	if (process.env.DARAJA_TEST_MODE === 'false' && process.env.ESCROW_PAYOUTS_ENABLED !== 'true') {
 		return json({ error: 'Live payments are disabled by server configuration.' }, 423);
 	}
-	if (!process.env.INTASEND_PUBLISHABLE_KEY || !process.env.INTASEND_SECRET_KEY) {
-		return json({ error: 'IntaSend is not configured for this environment.' }, 503);
+	try {
+		assertDarajaConfiguration();
+	} catch (error) {
+		console.error('Daraja configuration is invalid:', error instanceof Error ? error.message : 'Unknown configuration error');
+		return json({ error: 'Daraja M-Pesa is not configured for this environment.' }, 503);
+	}
+	const phone = normalizePhone(body?.phone ?? user.phone);
+	if (!phone || !/^\+254[17]\d{8}$/.test(phone)) {
+		return json({ error: 'Enter a valid Kenyan M-Pesa phone number.' }, 400);
 	}
 	const adminContext = await getSupabaseAdmin();
 	if (adminContext.error || !adminContext.data) return json({ error: 'Payment service is temporarily unavailable.' }, 503);
@@ -40,29 +41,30 @@ export async function action({ request }: Route.ActionArgs) {
 			return json({ error: 'This booking is no longer awaiting payment.' }, 409);
 		}
 		const { data: existing, error: existingError } = await admin.from('payments')
-			.select('*')
+			.select('id,status,provider,provider_checkout_id')
 			.eq('booking_id', bookingId)
 			.maybeSingle();
 		if (existingError) throw existingError;
 		if (existing?.status === 'paid') return json({ error: 'This booking is already paid.' }, 409);
 		if (existing?.status === 'pending') {
-			const checkoutUrl = existing.provider_payload?.checkout_url;
+			if (existing.provider !== 'daraja') {
+				return json({ error: 'A payment with the previous provider is still pending. Contact support before trying again.' }, 409);
+			}
 			return json({
 				error: 'A payment request is already in progress. Complete it or wait for it to expire.',
-				...(typeof checkoutUrl === 'string' ? { paymentUrl: checkoutUrl } : {}),
-				invoiceId: existing.provider_invoice_id,
+				paymentId: existing.id,
+				pending: true,
 			}, 409);
 		}
-
-		const phoneInput = method === 'mpesa_stk' ? body?.phone ?? user.phone : user.phone;
-		const phone = normalizePhone(phoneInput);
-		if (method === 'mpesa_stk' && !phone) return json({ error: 'Enter a valid phone number for the M-Pesa prompt.' }, 400);
-		if (!user.email) return json({ error: 'Add an email address to your account before paying.' }, 400);
+		if (existing && existing.provider !== 'daraja') {
+			return json({ error: 'This booking has a previous payment attempt that needs support review.' }, 409);
+		}
 
 		let paymentId = existing?.id as string | undefined;
 		if (existing?.status === 'failed') {
 			const { error } = await admin.from('payments').update({
-				method,
+				provider: 'daraja',
+				method: 'mpesa_stk',
 				status: 'pending',
 				amount_kes: booking.total_kes,
 				provider_invoice_id: null,
@@ -73,8 +75,8 @@ export async function action({ request }: Route.ActionArgs) {
 		} else {
 			const { data: payment, error } = await admin.from('payments').insert({
 				booking_id: bookingId,
-				provider: 'intasend',
-				method,
+				provider: 'daraja',
+				method: 'mpesa_stk',
 				amount_kes: booking.total_kes,
 				status: 'pending',
 				provider_payload: {},
@@ -85,29 +87,35 @@ export async function action({ request }: Route.ActionArgs) {
 		if (!paymentId) return json({ error: 'Payment intent could not be created.' }, 503);
 
 		try {
-			const siteUrl = process.env.SITE_URL || new URL(request.url).origin;
-			const result = await createIntaSendPayment(method, {
+			const result = await requestStkPush({
 				bookingId,
 				amountKes: booking.total_kes,
-				phone: phone || user.phone,
-				name: user.full_name || 'AIR H&L Guest',
-				email: user.email,
-				siteUrl,
+				phone,
 			});
-			const invoiceId = getIntaSendInvoiceId(result);
-			const checkoutId = getIntaSendCheckoutId(result);
-			const paymentUrl = getIntaSendCheckoutUrl(result);
-			if (!invoiceId || (method === 'checkout' && !paymentUrl)) throw new Error('IntaSend returned an incomplete payment response');
+			if (!result.accepted) {
+				const { error } = await admin.from('payments').update({ status: 'failed' }).eq('id', paymentId).eq('status', 'pending');
+				if (error) throw error;
+				return json({ error: 'Daraja could not start the M-Pesa prompt. Check the phone number and try again.' }, 502);
+			}
 			const { error: updateError } = await admin.from('payments').update({
-				provider_invoice_id: invoiceId,
-				provider_checkout_id: checkoutId || null,
-				provider_payload: paymentUrl ? { checkout_url: paymentUrl } : {},
+				provider_checkout_id: result.checkoutRequestId,
+				provider_payload: { merchant_request_id: result.merchantRequestId },
 			}).eq('id', paymentId);
 			if (updateError) throw updateError;
-			return json({ paymentId, invoiceId, paymentUrl: paymentUrl || null }, 201);
+			return json({ paymentId, customerMessage: result.customerMessage || null }, 201);
 		} catch (error) {
-			console.error('IntaSend checkout failed:', error instanceof Error ? error.message : 'Unknown provider error');
-			return json({ error: 'The provider response could not be confirmed. Do not retry until payment status is checked.' }, 502);
+			if (error instanceof DarajaAuthorizationError) {
+				const { error: updateError } = await admin.from('payments').update({ status: 'failed' })
+					.eq('id', paymentId)
+					.eq('status', 'pending');
+				if (updateError) {
+					console.error('Failed to release Daraja payment attempt:', updateError.message);
+					return json({ error: 'Payment setup could not be completed. Contact support before retrying.' }, 503);
+				}
+				return json({ error: 'Daraja could not authorize this payment. Please contact support.' }, 503);
+			}
+			console.error('Daraja STK Push failed:', error instanceof Error ? error.message : 'Unknown provider error');
+			return json({ error: 'The M-Pesa request could not be confirmed. Check your phone and payment status before retrying.' }, 502);
 		}
 	} catch (error) {
 		console.error('Supabase payment checkout failed:', error instanceof Error ? error.message : 'Unknown error');

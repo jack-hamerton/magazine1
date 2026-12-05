@@ -19,7 +19,8 @@ export default [
 	route('api/bookings', 'routes/api.bookings.ts'),
 	route('api/bookings/status', 'routes/api.bookings.status.ts'),
 	route('api/payments/checkout', 'routes/api.payments.checkout.ts'),
-	route('api/payments/intasend-webhook', 'routes/api.payments.intasend-webhook.ts'),
+	route('api/payments/daraja-status', 'routes/api.payments.daraja-status.ts'),
+	route('api/payments/daraja-callback', 'routes/api.payments.daraja-callback.ts'),
 	route('robots.txt', 'routes/robots.txt.ts'),
 	route('sitemap.xml', 'routes/sitemap.xml.ts'),
 ] satisfies RouteConfig;

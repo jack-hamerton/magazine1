@@ -54,13 +54,12 @@ export default function StayPage() {
 		const requested = Number(searchParams.get('guests'));
 		return Number.isInteger(requested) && requested > 0 ? requested : 1;
 	});
-	const [method, setMethod] = useState<'mpesa_stk' | 'checkout'>('mpesa_stk');
 	const [phone, setPhone] = useState('');
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState('');
 	const [booking, setBooking] = useState<Booking | null>(null);
 	const [paymentState, setPaymentState] = useState<PaymentState>('idle');
-	const [invoiceId, setInvoiceId] = useState('');
+	const [paymentId, setPaymentId] = useState('');
 	const [accessToken, setAccessToken] = useState('');
 	const [showLogin, setShowLogin] = useState(false);
 
@@ -153,18 +152,21 @@ export default function StayPage() {
 	}, [paymentState, stay, user]);
 
 	useEffect(() => {
-		if (!invoiceId || !accessToken || paymentState !== 'pending') return;
+		if (!paymentId || !accessToken || paymentState !== 'pending') return;
 		let active = true;
 		const checkStatus = async () => {
 			try {
-				const response = await fetch(`/api/payments/intasend-webhook?invoice_id=${encodeURIComponent(invoiceId)}`, {
+				const response = await fetch(`/api/payments/daraja-status?payment_id=${encodeURIComponent(paymentId)}`, {
 					headers: { Authorization: `Bearer ${accessToken}` },
 				});
-				const result = await response.json() as { paid?: boolean; state?: string; error?: string };
+				const result = await response.json() as { paid?: boolean; state?: 'paid' | 'pending' | 'failed'; error?: string };
 				if (!active) return;
 				if (result.paid) {
 					setPaymentState('paid');
 					setMessage('Payment confirmed. Your booking is confirmed.');
+				} else if (result.state === 'failed') {
+					setPaymentState('failed');
+					setMessage('The M-Pesa payment was not completed. You can try again.');
 				} else if (!response.ok) {
 					setMessage(result.error || 'We could not confirm the payment status yet.');
 				}
@@ -173,9 +175,9 @@ export default function StayPage() {
 			}
 		};
 		void checkStatus();
-		const timer = window.setInterval(checkStatus, 7000);
+		const timer = window.setInterval(checkStatus, 10000);
 		return () => { active = false; window.clearInterval(timer); };
-	}, [accessToken, invoiceId, paymentState]);
+	}, [accessToken, paymentId, paymentState]);
 
 	const startBooking = async (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
@@ -189,32 +191,38 @@ export default function StayPage() {
 				setShowLogin(true);
 				return;
 			}
-			const bookingResponse = await fetch('/api/bookings', {
-				method: 'POST',
-				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-				body: JSON.stringify({ listingId: stay.id, checkIn, checkOut, guests }),
-			});
-			const bookingResult = await bookingResponse.json() as { booking?: Booking; error?: string };
-			if (!bookingResponse.ok || !bookingResult.booking) throw new Error(bookingResult.error || 'The booking could not be created.');
-			setBooking(bookingResult.booking);
+			let activeBooking = booking;
+			if (!activeBooking) {
+				const bookingResponse = await fetch('/api/bookings', {
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+					body: JSON.stringify({ listingId: stay.id, checkIn, checkOut, guests }),
+				});
+				const bookingResult = await bookingResponse.json() as { booking?: Booking; error?: string };
+				if (!bookingResponse.ok || !bookingResult.booking) throw new Error(bookingResult.error || 'The booking could not be created.');
+				activeBooking = bookingResult.booking;
+				setBooking(activeBooking);
+			}
 			setAccessToken(token);
 
 			const paymentResponse = await fetch('/api/payments/checkout', {
 				method: 'POST',
 				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-				body: JSON.stringify({ bookingId: bookingResult.booking.id, method, phone }),
+				body: JSON.stringify({ bookingId: activeBooking.id, phone }),
 			});
-			const paymentResult = await paymentResponse.json() as { invoiceId?: string; paymentUrl?: string | null; error?: string };
-			if (method === 'checkout' && paymentResult.paymentUrl) {
-				window.location.assign(paymentResult.paymentUrl);
+			const paymentResult = await paymentResponse.json() as { paymentId?: string; pending?: boolean; customerMessage?: string | null; error?: string };
+			if (paymentResponse.status === 409 && paymentResult.pending && paymentResult.paymentId) {
+				setPaymentId(paymentResult.paymentId);
+				setPaymentState('pending');
+				setMessage('An M-Pesa prompt is already in progress. Approve it on your phone or wait for its status.');
 				return;
 			}
-			if (!paymentResponse.ok || !paymentResult.invoiceId) {
+			if (!paymentResponse.ok || !paymentResult.paymentId) {
 				throw new Error(paymentResult.error || 'Payment could not be started.');
 			}
-			setInvoiceId(paymentResult.invoiceId);
+			setPaymentId(paymentResult.paymentId);
 			setPaymentState('pending');
-			setMessage('M-Pesa prompt sent. Approve it on your phone; we will update this page when payment is confirmed.');
+			setMessage(paymentResult.customerMessage || 'M-Pesa prompt sent. Approve it on your phone; we will update this page when payment is confirmed.');
 		} catch (error) {
 			setMessage(error instanceof Error ? error.message : 'Booking could not be completed.');
 		} finally {
@@ -269,10 +277,10 @@ export default function StayPage() {
 						<label><span><CalendarDays size={14}/> Check-in</span><input type="date" min={new Date().toISOString().slice(0, 10)} value={checkIn} onChange={event => setCheckIn(event.target.value)} required disabled={!!booking}/></label>
 						<label><span><CalendarDays size={14}/> Check-out</span><input type="date" min={checkIn || new Date().toISOString().slice(0, 10)} value={checkOut} onChange={event => setCheckOut(event.target.value)} required disabled={!!booking}/></label>
 						<label><span><Users size={14}/> Guests</span><select value={guests} onChange={event => setGuests(Number(event.target.value))} disabled={!!booking}>{Array.from({ length: stay.max_guests }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1} {index === 0 ? 'guest' : 'guests'}</option>)}</select></label>
-						<label><span>Payment method</span><select value={method} onChange={event => setMethod(event.target.value as 'mpesa_stk' | 'checkout')} disabled={!!booking}><option value="mpesa_stk">M-Pesa STK Push</option><option value="checkout">Card / M-Pesa Checkout</option></select></label>
-						{method === 'mpesa_stk' && <><label><span>Phone for M-Pesa STK Push</span><input type="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="+254 7XX XXX XXX" required disabled={!!booking}/></label><p className="booking-note">We’ll send an M-Pesa payment prompt to this number. Enter your M-Pesa PIN on your phone to approve the payment.</p></>}
+						<label><span>Phone for Daraja M-Pesa STK Push</span><input type="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="+254 7XX XXX XXX" required disabled={paymentState === 'pending' || paymentState === 'paid'}/></label>
+						<p className="booking-note">We’ll send an M-Pesa payment prompt to this number. Enter your M-Pesa PIN on your phone to approve the payment.</p>
 						{booking ? <div className="booking-total"><span>{booking.nights} nights · {booking.guests} {booking.guests === 1 ? 'guest' : 'guests'}</span><strong>Total KSh {booking.total_kes.toLocaleString('en-KE')}</strong></div> : null}
-						<button className="primary-btn" disabled={busy || paymentState === 'pending' || paymentState === 'paid'}>{busy ? 'Please wait…' : booking ? 'Payment in progress' : method === 'mpesa_stk' ? 'Pay with M-Pesa STK' : 'Continue to payment'} <ArrowRight size={17}/></button>
+						<button className="primary-btn" disabled={busy || paymentState === 'pending' || paymentState === 'paid'}>{busy ? 'Please wait…' : paymentState === 'failed' ? 'Try M-Pesa again' : 'Pay with Daraja M-Pesa STK'} <ArrowRight size={17}/></button>
 					</form>
 					{message && <p className={paymentState === 'paid' ? 'booking-message success' : 'booking-message'} role="status">{message}</p>}
 					{booking && paymentState === 'pending' && <p className="booking-note">Booking reference: {booking.id.slice(0, 8).toUpperCase()}</p>}

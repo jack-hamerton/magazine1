@@ -1,4 +1,5 @@
 import type { Route } from './+types/sitemap.xml';
+import { getSecurityHeaders } from '@/lib/security.server';
 import { siteOrigin } from '@/lib/site-origin.server';
 
 function escapeXml(value: string): string {
@@ -16,9 +17,9 @@ export async function loader({ request }: Route.LoaderArgs) {
 
 	return new Response(sitemap, {
 		headers: {
+			...getSecurityHeaders(),
 			'Content-Type': 'application/xml; charset=utf-8',
 			'Cache-Control': 'public, max-age=3600',
-			'Access-Control-Allow-Origin': '*',
 		},
 	});
 }

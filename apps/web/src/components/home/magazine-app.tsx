@@ -85,7 +85,7 @@ export function MagazineApp() {
   const [checkOut, setCheckOut] = useState('');
   const [appliedCheckIn, setAppliedCheckIn] = useState('');
   const [appliedCheckOut, setAppliedCheckOut] = useState('');
-  const [appliedGuests, setAppliedGuests] = useState(2);
+  const [appliedGuests, setAppliedGuests] = useState<number | null>(null);
   const [guests, setGuests] = useState('2 guests');
   const [search, setSearch] = useState('');
   const [searchValidation, setSearchValidation] = useState('');
@@ -115,8 +115,8 @@ export function MagazineApp() {
         location: search,
         checkIn: appliedCheckIn,
         checkOut: appliedCheckOut,
-        guests: String(appliedGuests),
       });
+      if (appliedGuests !== null) params.set('guests', String(appliedGuests));
       try {
         const response = await fetch(`/api/listings/search?${params}`, { cache: 'no-store' });
         const result = await response.json() as { listings?: ListingSearchRow[]; error?: string };
@@ -277,8 +277,10 @@ export function MagazineApp() {
       [stay.id]: ((current[stay.id] ?? 0) + direction + stay.photos.length) % stay.photos.length,
     }));
   };
-  const stayDetailsUrl = (stay: Stay) =>
-    `/stays/${stay.id}?checkIn=${encodeURIComponent(appliedCheckIn)}&checkOut=${encodeURIComponent(appliedCheckOut)}&guests=${appliedGuests}`;
+  const stayDetailsUrl = (stay: Stay) => {
+    const requestedGuests = appliedGuests ?? (Number.parseInt(guests, 10) || 2);
+    return `/stays/${stay.id}?checkIn=${encodeURIComponent(appliedCheckIn)}&checkOut=${encodeURIComponent(appliedCheckOut)}&guests=${requestedGuests}`;
+  };
   const handleStayClick = (event: React.MouseEvent<HTMLAnchorElement>, stay: Stay) => {
     if (authLoading || isAuthenticated) return;
     event.preventDefault();

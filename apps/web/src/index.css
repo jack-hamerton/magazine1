@@ -644,6 +644,10 @@ img { display: block; max-width: 100%; }
 .admin-title-row h1 { margin: 6px 0; font: 500 34px var(--serif); }
 .admin-title-row p { margin: 0; color: var(--muted); font-size: 11px; }
 .admin-refresh { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid var(--line); border-radius: 50%; background: #fffefa; color: var(--green); cursor: pointer; }
+.admin-stat-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; margin: 0 0 18px; }
+.admin-stat-card { display: grid; gap: 8px; padding: 15px; border: 1px solid var(--line); border-radius: var(--card-radius); background: white; }
+.admin-stat-card span { color: var(--muted); font-size: 10px; }
+.admin-stat-card strong { color: var(--green); font: 500 27px var(--serif); }
 .admin-content .host-panel>h2 { display: flex; align-items: center; gap: 8px; }
 .admin-content .host-panel>h2 svg { color: var(--green); }
 .admin-queue { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; margin-top: 15px; }
@@ -667,6 +671,12 @@ img { display: block; max-width: 100%; }
 .admin-buttons button { min-width: 80px; padding: 8px 11px; border: 1px solid var(--green); border-radius: 3px; background: var(--green); color: white; font-size: 9px; font-weight: 700; cursor: pointer; }
 .admin-buttons button+button { background: white; color: #a63b31; border-color: #e3c2bd; }
 .admin-buttons button:disabled { opacity: .5; cursor: wait; }
+.admin-hold-reason { padding: 9px; border-left: 2px solid #a63b31; background: var(--sand); }
+.admin-hold-form { display: grid; gap: 8px; margin-top: 12px; }
+.admin-hold-form label { display: grid; gap: 5px; color: var(--muted); font-size: 9px; font-weight: 700; }
+.admin-hold-form textarea { width: 100%; min-height: 76px; padding: 8px; border: 1px solid var(--line); border-radius: 3px; background: white; color: var(--ink); font: inherit; font-size: 10px; resize: vertical; }
+.admin-hold-form button { min-height: 36px; padding: 0 11px; border: 1px solid var(--green); border-radius: 3px; background: var(--green); color: white; font-size: 9px; font-weight: 700; cursor: pointer; }
+.admin-hold-form button:disabled { opacity: .5; cursor: wait; }
 .admin-payout-breakdown { display: grid; gap: 5px; margin-top: 12px; padding: 11px; background: var(--sand); color: var(--ink); font-size: 9px; }
 .admin-payout-breakdown strong { font-size: 10px; }
 .admin-missing-payout { color: #9a4033 !important; }
@@ -686,6 +696,7 @@ img { display: block; max-width: 100%; }
 @media (max-width: 680px) {
   .admin-content { padding: 32px 16px 55px; }
   .admin-queue { grid-template-columns: 1fr; }
+  .admin-stat-grid { grid-template-columns: 1fr; }
   .admin-payout-form { grid-template-columns: 1fr; }
   .admin-title-row h1 { font-size: 29px; }
 }
@@ -710,8 +721,8 @@ img { display: block; max-width: 100%; }
 
   body,.stay-page,.host-page,.messages-page,.admin-page { background: var(--paper); color: var(--ink); }
   .site-header,.main-nav { background: var(--paper); }
-  .search-card,.destination-suggestions,.stay-filters,.stay-page-header,.booking-card,.host-page-header,.host-panel,.host-photo-previews figure,.conversation-list,.message-panel,.booking-review,.admin-queue>article,.modal-card { background: var(--surface); }
-  .search-card,.stay-filters,.stay-page-header,.booking-card,.host-page-header,.host-panel,.host-photo-previews figure,.conversation-list,.message-panel,.booking-review,.admin-queue>article { border-color: var(--line); }
+  .search-card,.destination-suggestions,.stay-filters,.stay-page-header,.booking-card,.host-page-header,.host-panel,.host-photo-previews figure,.conversation-list,.message-panel,.booking-review,.admin-queue>article,.admin-stat-card,.modal-card { background: var(--surface); }
+  .search-card,.stay-filters,.stay-page-header,.booking-card,.host-page-header,.host-panel,.host-photo-previews figure,.conversation-list,.message-panel,.booking-review,.admin-queue>article,.admin-stat-card { border-color: var(--line); }
   .stays-section,.experiences-section { background: var(--surface-subtle); }
   .closing-cta { background: #1d2a21; }
   .closing-cta .eyebrow { color: #a9c5b0; }

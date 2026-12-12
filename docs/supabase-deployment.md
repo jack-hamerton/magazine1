@@ -4,7 +4,7 @@ The web app uses Supabase Auth, Postgres, Storage, and Realtime. Render hosts th
 
 ## Configure the Supabase project
 
-1. In the Supabase dashboard for the project configured in `render.yaml`, open **SQL Editor** and apply the migrations in order: `supabase/migrations/20261202010000_air_hl_marketplace.sql`, `supabase/migrations/20261202020000_email_auth.sql`, `supabase/migrations/20261202030000_expose_postgrest_schemas.sql`, then `supabase/migrations/20261202040000_daraja_mpesa_stk.sql`. Do not rerun the core migration on an existing database.
+1. In the Supabase dashboard for the project configured in `render.yaml`, open **SQL Editor** and apply the migrations in order: `supabase/migrations/20261202010000_air_hl_marketplace.sql`, `supabase/migrations/20261202020000_email_auth.sql`, `supabase/migrations/20261202030000_expose_postgrest_schemas.sql`, `supabase/migrations/20261202040000_daraja_mpesa_stk.sql`, then `supabase/migrations/20261213010000_admin_listing_moderation.sql`. On an existing database, apply only migrations that have not already been run; do not rerun the core migration.
 2. In **Project Settings → API Keys**, set the project's URL as `SUPABASE_URL` and its publishable key as `SUPABASE_PUBLISHABLE_KEY`. The publishable key is intended for browser use.
 3. Store the secret key as Render's private `SUPABASE_SECRET_KEY`. For local development, set it in the ignored `apps/web/.env.local` file as `SUPABASE_SECRET_KEY`. Never use it in a `VITE_` variable, the browser, source control, or chat.
 4. In **Authentication → Providers**, enable email and email confirmation, and disable phone sign-in. Keep the **Confirm signup** email template using `{{ .ConfirmationURL }}` so guests verify by opening the email link. Configure the reset-password email template and production SMTP.
@@ -17,7 +17,7 @@ For local development, set the required variables in the ignored `apps/web/.env`
 
 ## Data migration and launch checks
 
-The migrations create marketplace tables, restrictive row-level security, private verification/document buckets, public listing photos, booking RPCs, email-verification profile synchronization, message realtime, and the PostgREST schema exposure/reload needed for the public search RPC. Apply them in order to an empty or backed-up project and inspect the SQL Editor result before deploying application code. The second migration retires the legacy SMS OTP tables and functions.
+The migrations create marketplace tables, restrictive row-level security, private verification/document buckets, public listing photos, booking RPCs, email-verification profile synchronization, message realtime, listing moderation with host inbox notices, and the PostgREST schema exposure/reload needed for the public search RPC. Apply them in order to an empty or backed-up project and inspect the SQL Editor result before deploying application code. The second migration retires the legacy SMS OTP tables and functions.
 
 The current PocketBase database is not copied automatically. Before cutover, export and validate existing profiles, listings, photos, documents, bookings, reviews, and payout records, and import them into Supabase. Password hashes cannot be moved from PocketBase Auth; existing members need a password reset or a new account sign-in process. Do not remove the old PocketBase service or its data until reconciliation and rollback have been tested.
 

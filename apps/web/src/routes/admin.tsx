@@ -8,13 +8,13 @@ import supabase from '@/lib/supabase.client';
 import type { AppProfile } from '@/lib/supabase.server';
 
 type Verification = { id: string; host_id: string; document_type: string; created_at: string; contact_phone: string; document_url: string };
-type ListingReview = { id: string; host_id: string; contact_phone: string; name: string; category: string; city: string; county: string; description: string; photos: string[]; ownership_document_type: string; ownership_documents: string[] };
+type ListingReview = { id: string; host_id: string; host_name: string; contact_phone: string; name: string; category: string; city: string; county: string; description: string; photos: string[]; status: string; admin_hold_reason: string; ownership_document_type: string; ownership_documents: string[] };
 type PayoutReview = { id: string; booking_id: string; host_id: string; guest_name: string; guest_email: string; guest_phone: string; host_name: string; payout_phone: string; listing_name: string; check_in: string; check_out: string; guests: number; total_kes: number; commission_kes: number; amount_kes: number };
-type Queue = { verifications: Verification[]; listings: ListingReview[]; payouts: PayoutReview[] };
+type Queue = { verifications: Verification[]; listings: ListingReview[]; payouts: PayoutReview[]; stats: { totalProperties: number; verifiedHosts: number; pendingHosts: number } };
 type AdminAccountMode = 'bootstrap' | 'create' | null;
 type AdminAccountFields = { fullName: string; phone: string; email: string; password: string; bootstrapSecret: string };
 const emptyAdminAccount: AdminAccountFields = { fullName: '', phone: '', email: '', password: '', bootstrapSecret: '' };
-const emptyQueue: Queue = { verifications: [], listings: [], payouts: [] };
+const emptyQueue: Queue = { verifications: [], listings: [], payouts: [], stats: { totalProperties: 0, verifiedHosts: 0, pendingHosts: 0 } };
 
 export default function AdminPage() {
 	const { user, isLoading: authLoading, logout } = useAuth();
@@ -36,6 +36,7 @@ export default function AdminPage() {
 	const [accountBusy, setAccountBusy] = useState(false);
 	const [accountError, setAccountError] = useState('');
 	const [payoutReferences, setPayoutReferences] = useState<Record<string, string>>({});
+	const [listingHoldReasons, setListingHoldReasons] = useState<Record<string, string>>({});
 
 	useEffect(() => {
 		let active = true;
@@ -161,6 +162,63 @@ export default function AdminPage() {
 		}
 	};
 
+	const takeListingOffMarket = async (event: FormEvent<HTMLFormElement>, id: string) => {
+		event.preventDefault();
+		const reason = (listingHoldReasons[id] || '').trim();
+		if (reason.length < 10) {
+			setError('Explain why the property is being taken off the guest market (at least 10 characters).');
+			return;
+		}
+		setBusyId(id);
+		setError('');
+		setNotice('');
+		try {
+			const response = await fetch('/api/admin/review', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+				body: JSON.stringify({ kind: 'listing_hold', id, reason }),
+			});
+			const result = await response.json() as { error?: string };
+			if (response.status === 401) {
+				setShowLogin(true);
+				throw new Error('Your admin session expired. Sign in again before changing property availability.');
+			}
+			if (!response.ok) throw new Error(result.error || 'The property could not be taken off the guest market.');
+			setListingHoldReasons(current => ({ ...current, [id]: '' }));
+			setNotice('Property removed from guest search. The host was notified in their support inbox with your reason.');
+			setRefreshKey(value => value + 1);
+		} catch (moderationError) {
+			setError(moderationError instanceof Error ? moderationError.message : 'The property could not be taken off the guest market.');
+		} finally {
+			setBusyId('');
+		}
+	};
+
+	const restoreListing = async (id: string) => {
+		setBusyId(id);
+		setError('');
+		setNotice('');
+		try {
+			const response = await fetch('/api/admin/review', {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+				body: JSON.stringify({ kind: 'listing_restore', id }),
+			});
+			const result = await response.json() as { error?: string };
+			if (response.status === 401) {
+				setShowLogin(true);
+				throw new Error('Your admin session expired. Sign in again before restoring this property.');
+			}
+			if (!response.ok) throw new Error(result.error || 'The property could not be restored to the guest market.');
+			setNotice('Property restored to guest search. The host was notified in their support inbox.');
+			setRefreshKey(value => value + 1);
+		} catch (restoreError) {
+			setError(restoreError instanceof Error ? restoreError.message : 'The property could not be restored to the guest market.');
+		} finally {
+			setBusyId('');
+		}
+	};
+
 	const recordPayout = async (event: FormEvent<HTMLFormElement>, id: string) => {
 		event.preventDefault();
 		const reference = (payoutReferences[id] || '').trim();
@@ -271,6 +329,11 @@ export default function AdminPage() {
 			{error && <div className="host-inline-message error" role="alert">{error}{user?.role === 'admin' && <button className="host-submit-link" onClick={() => setRefreshKey(value => value + 1)}>Refresh queue</button>}</div>}
 			{notice && <div className="host-inline-message success" role="status">{notice}</div>}
 			{hasLoadedQueue && user?.role === 'admin' && <>
+				<section className="admin-stat-grid" aria-label="Marketplace totals">
+					<article className="admin-stat-card"><span>All properties</span><strong>{queue.stats.totalProperties.toLocaleString()}</strong></article>
+					<article className="admin-stat-card"><span>Verified hosts</span><strong>{queue.stats.verifiedHosts.toLocaleString()}</strong></article>
+					<article className="admin-stat-card"><span>Hosts pending verification</span><strong>{queue.stats.pendingHosts.toLocaleString()}</strong></article>
+				</section>
 				<section className="host-panel"><h2><FileCheck2 size={20}/> Host verification ({queue.verifications.length})</h2>
 					{queue.verifications.length ? <div className="admin-queue">{queue.verifications.map(item => <article key={item.id}>
 						<div className="admin-card-heading"><div><strong>{item.document_type.replace('_', ' ')}</strong><span>Host {item.host_id.slice(0, 8).toUpperCase()} · {new Date(item.created_at).toLocaleDateString()}</span>{item.contact_phone && <span>Contact: <a className="admin-phone-link" href={`tel:${item.contact_phone}`}>{item.contact_phone}</a></span>}</div><BadgeCheck size={18}/></div>
@@ -278,14 +341,19 @@ export default function AdminPage() {
 						<div className="admin-buttons"><button onClick={() => void review('host_verification', item.id, 'approved')} disabled={busyId === item.id}>Approve</button><button onClick={() => void review('host_verification', item.id, 'rejected')} disabled={busyId === item.id}>Reject</button></div>
 					</article>)}</div> : <p>No host documents are waiting for review. New applications will appear here when hosts submit them.</p>}
 				</section>
-				<section className="host-panel"><h2><Building2 size={20}/> Property listings ({queue.listings.length})</h2>
+				<section className="host-panel"><h2><Building2 size={20}/> All property listings ({queue.stats.totalProperties})</h2>
 					{queue.listings.length ? <div className="admin-queue">{queue.listings.map(item => <article key={item.id}>
-						<div className="admin-card-heading"><div><strong>{item.name}</strong><span>{item.category} · {item.city}, {item.county} · Host {item.host_id.slice(0, 8).toUpperCase()}</span>{item.contact_phone && <span>Contact: <a className="admin-phone-link" href={`tel:${item.contact_phone}`}>{item.contact_phone}</a></span>}</div></div>
+						<div className="admin-card-heading"><div><strong>{item.name}</strong><span>{item.category} · {item.city}, {item.county} · Host {item.host_name || item.host_id.slice(0, 8).toUpperCase()}</span><span className={`listing-status status-${item.status}`}>{item.admin_hold_reason ? 'pending admin review' : item.status.replace('_', ' ')}</span>{item.contact_phone && <span>Contact: <a className="admin-phone-link" href={`tel:${item.contact_phone}`}>{item.contact_phone}</a></span>}</div></div>
 						<p>{item.description}</p>
 						{item.photos.length > 0 && <div className="admin-photo-row">{item.photos.map((photo, index) => <a href={photo} key={photo} target="_blank" rel="noreferrer"><img src={photo} alt={`${item.name} review photo ${index + 1}`}/></a>)}</div>}
 						<div className="admin-ownership-documents"><strong>Property proof: {item.ownership_document_type ? item.ownership_document_type.replace('_', ' ') : 'not provided'}</strong>{item.ownership_documents.length ? item.ownership_documents.map((document, index) => <a className="admin-document" href={document} key={document} target="_blank" rel="noreferrer">Open private property document {index + 1}</a>) : <span>No property documents are attached.</span>}</div>
-						<div className="admin-buttons"><button onClick={() => void review('listing', item.id, 'approved')} disabled={busyId === item.id}>Publish</button><button onClick={() => void review('listing', item.id, 'rejected')} disabled={busyId === item.id}>Reject</button></div>
-					</article>)}</div> : <p>No property listings are waiting for review. New submissions will appear here automatically.</p>}
+						{item.admin_hold_reason && <><p className="admin-hold-reason"><strong>Admin hold reason:</strong> {item.admin_hold_reason}</p><div className="admin-buttons"><button onClick={() => void restoreListing(item.id)} disabled={busyId === item.id}>{busyId === item.id ? 'Restoring…' : 'Restore to guest market'}</button></div></>}
+						{item.status === 'pending_review' && !item.admin_hold_reason && <div className="admin-buttons"><button onClick={() => void review('listing', item.id, 'approved')} disabled={busyId === item.id}>Publish</button><button onClick={() => void review('listing', item.id, 'rejected')} disabled={busyId === item.id}>Reject</button></div>}
+						{item.status === 'published' && <form className="admin-hold-form" onSubmit={event => void takeListingOffMarket(event, item.id)}>
+							<label>Reason for taking this property off the guest market<textarea required minLength={10} maxLength={1000} value={listingHoldReasons[item.id] || ''} onChange={event => setListingHoldReasons(current => ({ ...current, [item.id]: event.target.value }))} placeholder="Explain what needs to be reviewed or corrected."/></label>
+							<button type="submit" disabled={busyId === item.id}>{busyId === item.id ? 'Taking off market…' : 'Take off market and notify host'}</button>
+						</form>}
+					</article>)}</div> : <p>No properties have been posted by hosts yet.</p>}
 				</section>
 				<section className="host-panel"><h2><Building2 size={20}/> M-Pesa host payouts ({queue.payouts.length})</h2>
 					<p>Send each payout externally after confirming the guest payment, then enter its M-Pesa receipt reference here. The dashboard records the reference; it does not send money or verify the receipt with Daraja. Recording a payout removes it from this queue; the property stays published and a new payout appears after its next paid booking.</p>

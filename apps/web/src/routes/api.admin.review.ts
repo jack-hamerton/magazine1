@@ -8,7 +8,7 @@ async function authorizeAdmin(request: Request) {
 	if (userContext.data.user.role !== 'admin') return { error: json({ error: 'Admin access required.' }, 403) };
 	const adminContext = await getSupabaseAdmin();
 	if (adminContext.error || !adminContext.data) return { error: json({ error: 'Admin review service is unavailable.' }, 503) };
-	return { admin: adminContext.data };
+	return { admin: adminContext.data, adminUserId: userContext.data.user.id };
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -16,13 +16,33 @@ export async function loader({ request }: Route.LoaderArgs) {
 	if (authorization.error) return authorization.error;
 	const admin = authorization.admin;
 	try {
-		const [verificationResult, listingResult, ownershipResult, payoutResult] = await Promise.all([
+		const readAllListings = async () => {
+			const rows = [];
+			let offset = 0;
+			let totalCount = 0;
+			const pageSize = 500;
+			while (true) {
+				const page = await admin.from('listings')
+					.select('id,host_id,name,category,city,county,description,photos,status,admin_hold_reason', { count: 'exact' })
+					.order('created_at', { ascending: false })
+					.range(offset, offset + pageSize - 1);
+				if (page.error) throw page.error;
+				totalCount = page.count ?? totalCount;
+				rows.push(...(page.data || []));
+				if (!page.data || page.data.length < pageSize) break;
+				offset += page.data.length;
+			}
+			return { data: rows, count: totalCount, error: null };
+		};
+		const [verificationResult, listingResult, ownershipResult, payoutResult, verifiedHostsResult, pendingHostsResult] = await Promise.all([
 			admin.from('host_verifications').select('id,host_id,document_type,created_at,document_path').eq('status', 'pending').order('created_at'),
-			admin.from('listings').select('id,host_id,name,category,city,county,description,photos').eq('status', 'pending_review').order('created_at'),
+			readAllListings(),
 			admin.from('listing_ownership_documents').select('listing_id,document_type,document_paths'),
 			admin.from('payouts').select('id,booking_id,host_id,amount_kes').eq('status', 'pending').order('created_at'),
+			admin.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'host').eq('host_status', 'approved'),
+			admin.from('profiles').select('id', { count: 'exact', head: true }).eq('host_status', 'pending'),
 		]);
-		for (const result of [verificationResult, listingResult, ownershipResult, payoutResult]) {
+		for (const result of [verificationResult, listingResult, ownershipResult, payoutResult, verifiedHostsResult, pendingHostsResult]) {
 			if (result.error) throw result.error;
 		}
 		const verifications = verificationResult.data || [];
@@ -86,12 +106,15 @@ export async function loader({ request }: Route.LoaderArgs) {
 				id: listing.id,
 				host_id: listing.host_id,
 				contact_phone: hosts.get(listing.host_id)?.host_contact_phone || hosts.get(listing.host_id)?.phone || '',
+				host_name: hosts.get(listing.host_id)?.full_name || '',
 				name: listing.name,
 				category: listing.category,
 				city: listing.city,
 				county: listing.county,
 				description: listing.description,
 				photos: (listing.photos || []).map((path: string) => admin.storage.from('listing-photos').getPublicUrl(path).data.publicUrl),
+				status: listing.status,
+				admin_hold_reason: listing.admin_hold_reason || '',
 				ownership_document_type: proof?.document_type || '',
 				ownership_documents: await Promise.all((proof?.document_paths || []).map(async (path: string) => {
 					const { data, error } = await admin.storage.from('listing-ownership').createSignedUrl(path, 300);
@@ -122,7 +145,16 @@ export async function loader({ request }: Route.LoaderArgs) {
 				amount_kes: payout.amount_kes,
 			};
 		});
-		return json({ verifications: serializedVerifications, listings: serializedListings, payouts: serializedPayouts });
+		return json({
+			verifications: serializedVerifications,
+			listings: serializedListings,
+			payouts: serializedPayouts,
+			stats: {
+				totalProperties: listingResult.count || 0,
+				verifiedHosts: verifiedHostsResult.count || 0,
+				pendingHosts: pendingHostsResult.count || 0,
+			},
+		});
 	} catch (error) {
 		console.error('Supabase admin review queue could not be loaded:', error instanceof Error ? error.message : 'Unknown error');
 		return json({ error: 'The review queue could not be loaded.' }, 503);
@@ -187,6 +219,34 @@ export async function action({ request }: Route.ActionArgs) {
 		}
 	}
 
+	if (kind === 'listing_hold' || kind === 'listing_restore') {
+		const reason = typeof body?.reason === 'string' ? body.reason.trim() : '';
+		if (kind === 'listing_hold' && (reason.length < 10 || reason.length > 1000)) {
+			return json({ error: 'Provide a reason between 10 and 1,000 characters.' }, 400);
+		}
+		try {
+			const { error } = kind === 'listing_hold'
+				? await admin.rpc('admin_hold_listing', {
+					p_listing_id: id,
+					p_reason: reason,
+					p_admin_id: authorization.adminUserId,
+				})
+				: await admin.rpc('admin_restore_listing', {
+					p_listing_id: id,
+					p_admin_id: authorization.adminUserId,
+				});
+			if (error) throw error;
+			return json(kind === 'listing_hold' ? { held: true } : { restored: true });
+		} catch (error) {
+			console.error('Supabase listing moderation failed:', error instanceof Error ? error.message : 'Unknown error');
+			return json({
+				error: kind === 'listing_hold'
+					? 'The property could not be taken off the guest market. Refresh the dashboard and try again.'
+					: 'The property could not be restored to the guest market. Check that the host is still verified and try again.',
+			}, 503);
+		}
+	}
+
 	const decision = body?.decision;
 	if ((kind !== 'host_verification' && kind !== 'listing')
 		|| (decision !== 'approved' && decision !== 'rejected')) {
@@ -233,11 +293,12 @@ export async function action({ request }: Route.ActionArgs) {
 		}
 
 		const { data: listing, error: listingError } = await admin.from('listings')
-			.select('id,host_id,status,photos')
+			.select('id,host_id,status,photos,admin_hold_reason')
 			.eq('id', id)
 			.maybeSingle();
 		if (listingError) throw listingError;
 		if (!listing || listing.status !== 'pending_review') return json({ error: 'This property is not awaiting review.' }, 409);
+		if (listing.admin_hold_reason) return json({ error: 'This property is on an admin hold and cannot be published from the review queue.' }, 409);
 		if (decision === 'approved') {
 			const { data: host, error: hostError } = await admin.from('profiles').select('host_status').eq('id', listing.host_id).single();
 			if (hostError) throw hostError;

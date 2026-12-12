@@ -149,7 +149,7 @@ export async function action({ request }: Route.ActionArgs) {
 	const listingId = typeof body?.listingId === 'string' ? body.listingId : '';
 	if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(listingId)) return json({ error: 'A valid property is required.' }, 400);
 	const { data: listing, error: listingError } = await admin.from('listings')
-		.select('id,host_id,status,photos')
+		.select('id,host_id,status,photos,admin_hold_reason')
 		.eq('id', listingId)
 		.maybeSingle();
 	if (listingError) {
@@ -157,6 +157,7 @@ export async function action({ request }: Route.ActionArgs) {
 		return json({ error: 'Property could not be loaded.' }, 503);
 	}
 	if (!listing || listing.host_id !== user.id) return json({ error: 'You do not own this property.' }, 403);
+	if (listing.admin_hold_reason) return json({ error: 'This property is under admin review and cannot be republished until the review is complete.' }, 409);
 	if (!['draft', 'rejected', 'pending_review'].includes(listing.status)) return json({ error: 'This property cannot be published in its current state.' }, 409);
 	if (!Array.isArray(listing.photos) || listing.photos.length < 5) return json({ error: 'Upload at least five property photos before publishing.' }, 400);
 	const { error: updateError } = await admin.from('listings').update({ status: 'published' }).eq('id', listingId);

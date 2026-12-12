@@ -10,7 +10,7 @@ import { listingAmenityGroups } from '@/lib/stay-filters';
 import supabase from '@/lib/supabase.client';
 
 type HostProfile = { role: string; host_status: string; email_verified: boolean; phone: string; host_contact_phone: string; host_payout_phone: string };
-type HostListing = { id: string; name: string; category: string; city: string; status: string };
+type HostListing = { id: string; name: string; category: string; city: string; status: string; admin_hold_reason: string };
 type HostBooking = { id: string; listing_id: string; listing_name: string; check_in: string; check_out: string; guests: number; status: string };
 type AvailabilityBlock = { id: string; listing_id: string; check_in: string; check_out: string };
 const categories = ['Apartment', 'Villa', 'Hotel', 'Lodge', 'Homestay', 'Tent camp', 'Safari lodge', 'Beach house', 'Event venue', 'Farm stay'];
@@ -84,7 +84,7 @@ export default function HostPage() {
 				let hostBookings: HostBooking[] = [];
 				if (hostProfile.role === 'host' && hostProfile.host_status === 'approved') {
 					const [listingResult, bookingResult] = await Promise.all([
-						supabase.from('listings').select('id,name,category,city,status')
+						supabase.from('listings').select('id,name,category,city,status,admin_hold_reason')
 							.eq('host_id', currentUser.id).order('created_at', { ascending: false }),
 						supabase.from('bookings')
 							.select('id,listing_id,check_in,check_out,guests,status,listing:listings!inner(name,host_id)')
@@ -99,6 +99,7 @@ export default function HostPage() {
 						category: listing.category,
 						city: listing.city,
 						status: listing.status,
+						admin_hold_reason: listing.admin_hold_reason || '',
 					}));
 					hostBookings = bookingResult.data.map(booking => ({
 						id: booking.id,
@@ -409,7 +410,7 @@ export default function HostPage() {
 												<button className="primary-btn" disabled={busy}>{busy ? 'Saving…' : 'Save payout number'} <ArrowRight size={16}/></button>
 											</form>}
 									</section>
-									{listings.length > 0 && <section className="host-panel"><h3><Building2 size={18}/> My properties</h3><div className="host-listings">{listings.map(listing => <article key={listing.id}><div><strong>{listing.name}</strong><span>{listing.city} · {listing.category}</span></div><span className={`listing-status status-${listing.status}`}>{listing.status.replace('_', ' ')}</span>{['draft', 'rejected', 'pending_review'].includes(listing.status) && <button className="host-submit-link" onClick={() => void publishListing(listing.id)} disabled={busy}>Publish property</button>}</article>)}</div></section>}
+									{listings.length > 0 && <section className="host-panel"><h3><Building2 size={18}/> My properties</h3><div className="host-listings">{listings.map(listing => <article key={listing.id}><div><strong>{listing.name}</strong><span>{listing.city} · {listing.category}</span></div><span className={`listing-status status-${listing.status}`}>{listing.admin_hold_reason ? 'pending admin review' : listing.status.replace('_', ' ')}</span>{listing.admin_hold_reason && <p className="host-inline-message">This property is not visible to guests while it is under admin review. Reason: {listing.admin_hold_reason}. We sent you a message in your support inbox.</p>}{(['draft', 'rejected'].includes(listing.status) || (listing.status === 'pending_review' && !listing.admin_hold_reason)) && <button className="host-submit-link" onClick={() => void publishListing(listing.id)} disabled={busy}>Publish property</button>}</article>)}</div></section>}
 									<section className="host-panel">
 										<h3><Building2 size={18}/> Guest bookings</h3>
 										<p>Paid and confirmed bookings reserve their dates so other guests cannot book the same stay.</p>

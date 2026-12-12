@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { BadgeCheck, Building2, FileCheck2, LifeBuoy, LogOut, RefreshCw, UserPlus } from 'lucide-react';
 import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/hooks/use-auth';
 import supabase from '@/lib/supabase.client';
 import type { AppProfile } from '@/lib/supabase.server';
@@ -18,6 +19,7 @@ const emptyQueue: Queue = { verifications: [], listings: [], payouts: [] };
 export default function AdminPage() {
 	const { user, isLoading: authLoading, logout } = useAuth();
 	const [queue, setQueue] = useState<Queue>(emptyQueue);
+	const [hasLoadedQueue, setHasLoadedQueue] = useState(false);
 	const [token, setToken] = useState('');
 	const [loading, setLoading] = useState(true);
 	const [busyId, setBusyId] = useState('');
@@ -42,6 +44,7 @@ export default function AdminPage() {
 			if (!user) {
 				if (active) {
 					setQueue(emptyQueue);
+					setHasLoadedQueue(false);
 					setToken('');
 					setError('');
 					setShowLogin(false);
@@ -53,6 +56,7 @@ export default function AdminPage() {
 			if (user.role !== 'admin') {
 				if (active) {
 					setQueue(emptyQueue);
+					setHasLoadedQueue(false);
 					setToken('');
 					setError('');
 					setLoading(false);
@@ -77,6 +81,14 @@ export default function AdminPage() {
 			try {
 				const response = await fetch('/api/admin/review', { headers: { Authorization: `Bearer ${token}` } });
 				const result = await response.json() as Queue & { error?: string };
+				if (response.status === 401) {
+					if (active) {
+						setError('Your admin session expired. Sign in again to refresh the queue.');
+						setShowLogin(true);
+						setLoading(false);
+					}
+					return;
+				}
 				if (!response.ok) {
 					if (active) {
 						setError(result.error || 'The review queue could not be loaded.');
@@ -86,6 +98,7 @@ export default function AdminPage() {
 				}
 				if (active) {
 					setQueue(result);
+					setHasLoadedQueue(true);
 					setError('');
 					setLoading(false);
 				}
@@ -134,8 +147,12 @@ export default function AdminPage() {
 				body: JSON.stringify({ kind, id, decision }),
 			});
 			const result = await response.json() as { error?: string };
+			if (response.status === 401) {
+				setShowLogin(true);
+				throw new Error('Your admin session expired. Sign in again to review this item.');
+			}
 			if (!response.ok) throw new Error(result.error || 'Review decision could not be saved.');
-			setNotice('Review decision saved.');
+			setNotice('Review decision saved. The queue is refreshing with the latest status.');
 			setRefreshKey(value => value + 1);
 		} catch (reviewError) {
 			setError(reviewError instanceof Error ? reviewError.message : 'Review decision could not be saved.');
@@ -161,6 +178,10 @@ export default function AdminPage() {
 				body: JSON.stringify({ kind: 'payout', id, reference }),
 			});
 			const result = await response.json() as { error?: string };
+			if (response.status === 401) {
+				setShowLogin(true);
+				throw new Error('Your admin session expired. Sign in again; the payout reference is still in the form.');
+			}
 			if (!response.ok) throw new Error(result.error || 'The host payout could not be recorded.');
 			setNotice('M-Pesa host payout and transaction reference recorded.');
 			setPayoutReferences(current => ({ ...current, [id]: '' }));
@@ -245,16 +266,17 @@ export default function AdminPage() {
 					<div className="admin-account-actions"><button type="submit" disabled={accountBusy}>{accountBusy ? 'Creating account…' : 'Create admin account'}</button><button type="button" onClick={() => { setAccountMode(null); setAccountError(''); }}>Cancel</button></div>
 				</form>
 			</section>}
-			{loading && <div className="host-panel">Loading review queue…</div>}
-			{error && <div className="host-inline-message error" role="alert">{error}</div>}
+			{loading && !hasLoadedQueue && user?.role === 'admin' && <div className="host-panel admin-loading-skeleton" role="status" aria-label="Loading review queue"><Skeleton/><Skeleton/><Skeleton/><Skeleton/></div>}
+			{loading && hasLoadedQueue && <p className="host-inline-message" role="status">Refreshing the review queue. Current items remain on screen.</p>}
+			{error && <div className="host-inline-message error" role="alert">{error}{user?.role === 'admin' && <button className="host-submit-link" onClick={() => setRefreshKey(value => value + 1)}>Refresh queue</button>}</div>}
 			{notice && <div className="host-inline-message success" role="status">{notice}</div>}
-			{!loading && !error && user?.role === 'admin' && <>
+			{hasLoadedQueue && user?.role === 'admin' && <>
 				<section className="host-panel"><h2><FileCheck2 size={20}/> Host verification ({queue.verifications.length})</h2>
 					{queue.verifications.length ? <div className="admin-queue">{queue.verifications.map(item => <article key={item.id}>
 						<div className="admin-card-heading"><div><strong>{item.document_type.replace('_', ' ')}</strong><span>Host {item.host_id.slice(0, 8).toUpperCase()} · {new Date(item.created_at).toLocaleDateString()}</span>{item.contact_phone && <span>Contact: <a className="admin-phone-link" href={`tel:${item.contact_phone}`}>{item.contact_phone}</a></span>}</div><BadgeCheck size={18}/></div>
 						<a className="admin-document" href={item.document_url} target="_blank" rel="noreferrer">Open private verification document</a>
 						<div className="admin-buttons"><button onClick={() => void review('host_verification', item.id, 'approved')} disabled={busyId === item.id}>Approve</button><button onClick={() => void review('host_verification', item.id, 'rejected')} disabled={busyId === item.id}>Reject</button></div>
-					</article>)}</div> : <p>No host documents are waiting for review.</p>}
+					</article>)}</div> : <p>No host documents are waiting for review. New applications will appear here when hosts submit them.</p>}
 				</section>
 				<section className="host-panel"><h2><Building2 size={20}/> Property listings ({queue.listings.length})</h2>
 					{queue.listings.length ? <div className="admin-queue">{queue.listings.map(item => <article key={item.id}>
@@ -263,7 +285,7 @@ export default function AdminPage() {
 						{item.photos.length > 0 && <div className="admin-photo-row">{item.photos.map((photo, index) => <a href={photo} key={photo} target="_blank" rel="noreferrer"><img src={photo} alt={`${item.name} review photo ${index + 1}`}/></a>)}</div>}
 						<div className="admin-ownership-documents"><strong>Property proof: {item.ownership_document_type ? item.ownership_document_type.replace('_', ' ') : 'not provided'}</strong>{item.ownership_documents.length ? item.ownership_documents.map((document, index) => <a className="admin-document" href={document} key={document} target="_blank" rel="noreferrer">Open private property document {index + 1}</a>) : <span>No property documents are attached.</span>}</div>
 						<div className="admin-buttons"><button onClick={() => void review('listing', item.id, 'approved')} disabled={busyId === item.id}>Publish</button><button onClick={() => void review('listing', item.id, 'rejected')} disabled={busyId === item.id}>Reject</button></div>
-					</article>)}</div> : <p>No property listings are waiting for review.</p>}
+					</article>)}</div> : <p>No property listings are waiting for review. New submissions will appear here automatically.</p>}
 				</section>
 				<section className="host-panel"><h2><Building2 size={20}/> M-Pesa host payouts ({queue.payouts.length})</h2>
 					<p>Send each payout externally after confirming the guest payment, then enter its M-Pesa receipt reference here. The dashboard records the reference; it does not send money or verify the receipt with Daraja. Recording a payout removes it from this queue; the property stays published and a new payout appears after its next paid booking.</p>
@@ -276,10 +298,10 @@ export default function AdminPage() {
 							<label>M-Pesa transaction reference<input required maxLength={80} pattern="[A-Za-z0-9-]{4,80}" value={payoutReferences[item.id] || ''} onChange={event => setPayoutReferences(current => ({ ...current, [item.id]: event.target.value }))} placeholder="e.g. QJK7H2ABCD"/></label>
 							<button type="submit" disabled={busyId === item.id || !item.payout_phone}>{busyId === item.id ? 'Recording…' : 'Confirm payout sent'}</button>
 						</form>
-					</article>)}</div> : <p>No confirmed guest payments are awaiting host payout.</p>}
+					</article>)}</div> : <p>No confirmed guest payments are awaiting host payout. A new payout appears here after a guest payment is confirmed.</p>}
 				</section>
 			</>}
 		</div>
-		{showLogin && <AccountDialog mode="login" adminIntent onMode={() => undefined} onClose={() => setShowLogin(false)}/>}
+		{showLogin && <AccountDialog mode="login" adminIntent redirectOnSuccess={false} onMode={() => undefined} onClose={() => setShowLogin(false)} onSuccess={() => setRefreshKey(value => value + 1)}/>}
 	</main>;
 }

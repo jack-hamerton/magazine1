@@ -12,6 +12,8 @@ import stylesheet from '@/index.css?url';
 import { siteOrigin } from '@/lib/site-origin.server';
 import { getSecurityHeaders } from '@/lib/security.server';
 import { WhatsAppWidget } from '@/components/whatsapp-widget';
+import { NetworkStatus } from '@/components/network-status';
+import { CookieConsent } from '@/components/cookie-consent';
 import { HorizonsPreviewScripts } from './horizons-preview-scripts';
 
 export const links: Route.LinksFunction = () => [
@@ -70,7 +72,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 				<HorizonsPreviewScripts />
 			</head>
 			<body>
-				<div id="root">{children}</div>
+				<div id="root"><NetworkStatus /><CookieConsent />{children}</div>
 				<WhatsAppWidget />
 				<ScrollRestoration />
 				<Scripts />
@@ -100,14 +102,18 @@ export function ErrorBoundary({ error }: Route.ErrorBoundaryProps) {
 	}
 
 	return (
-		<main>
-			<h1>{message}</h1>
+		<main className="route-error-page" role="alert">
+			<h1>{message === '404' ? 'We could not find that page.' : 'This page could not load.'}</h1>
 			<p>{details}</p>
 			{stack ? (
 				<pre>
 					<code>{stack}</code>
 				</pre>
 			) : null}
+			<div className="route-error-actions">
+				<button type="button" onClick={() => window.location.reload()}>Try again</button>
+				<a href="/">Return to AIR H&amp;L</a>
+			</div>
 		</main>
 	);
 }

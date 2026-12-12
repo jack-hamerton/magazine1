@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowRight, BedDouble, Bath, CalendarDays, MapPin, MessageCi
 import type { Route } from './+types/stays.$id';
 import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/hooks/use-auth';
 import supabase from '@/lib/supabase.client';
 
@@ -42,6 +43,7 @@ export default function StayPage() {
 	const [searchParams] = useSearchParams();
 	const { user, isAuthenticated, isLoading: authLoading } = useAuth();
 	const [stay, setStay] = useState<StayDetails | null>(null);
+	const [retryKey, setRetryKey] = useState(0);
 	const [photos, setPhotos] = useState<string[]>([]);
 	const [reviews, setReviews] = useState<StayReview[]>([]);
 	const [chatBookingId, setChatBookingId] = useState('');
@@ -76,7 +78,7 @@ export default function StayPage() {
 		const load = async () => {
 			if (authLoading || !isAuthenticated) return;
 			if (!id) {
-				setLoadError('This stay is temporarily unavailable.');
+				setLoadError('This stay link is missing a property ID. Return to search and choose another stay.');
 				return;
 			}
 			try {
@@ -118,13 +120,17 @@ export default function StayPage() {
 				setPhotos((data.photos || []).map((photo: string) => supabase.storage.from('listing-photos').getPublicUrl(photo).data.publicUrl));
 				setHostName(host.data?.display_name || 'Verified local host');
 				setReviews(reviewResult.data || []);
-			} catch {
-				if (active) setLoadError('This stay could not be found or is no longer available.');
+			} catch (error) {
+				if (active) setLoadError(!navigator.onLine || error instanceof TypeError
+					? 'You are offline or the connection was interrupted. Reconnect and try loading this stay again.'
+					: error instanceof Error && error.message === 'Stay not found.'
+						? 'This stay is no longer available. Return to search and choose another verified stay.'
+						: 'We could not load this stay. Check your connection and try again, or return to search.');
 			}
 		};
 		void load();
 		return () => { active = false; };
-	}, [authLoading, id, isAuthenticated]);
+	}, [authLoading, id, isAuthenticated, retryKey]);
 
 	useEffect(() => {
 		let active = true;
@@ -199,6 +205,10 @@ export default function StayPage() {
 					body: JSON.stringify({ listingId: stay.id, checkIn, checkOut, guests }),
 				});
 				const bookingResult = await bookingResponse.json() as { booking?: Booking; error?: string };
+				if (bookingResponse.status === 401) {
+					setShowLogin(true);
+					throw new Error('Your session expired. Sign in again; your dates and guest count are still on this page.');
+				}
 				if (!bookingResponse.ok || !bookingResult.booking) throw new Error(bookingResult.error || 'The booking could not be created.');
 				activeBooking = bookingResult.booking;
 				setBooking(activeBooking);
@@ -211,6 +221,10 @@ export default function StayPage() {
 				body: JSON.stringify({ bookingId: activeBooking.id, phone }),
 			});
 			const paymentResult = await paymentResponse.json() as { paymentId?: string; pending?: boolean; customerMessage?: string | null; error?: string };
+			if (paymentResponse.status === 401) {
+				setShowLogin(true);
+				throw new Error('Your session expired. Sign in again; your booking details and phone number are still on this page.');
+			}
 			if (paymentResponse.status === 409 && paymentResult.pending && paymentResult.paymentId) {
 				setPaymentId(paymentResult.paymentId);
 				setPaymentState('pending');
@@ -224,21 +238,25 @@ export default function StayPage() {
 			setPaymentState('pending');
 			setMessage(paymentResult.customerMessage || 'M-Pesa prompt sent. Approve it on your phone; we will update this page when payment is confirmed.');
 		} catch (error) {
-			setMessage(error instanceof Error ? error.message : 'Booking could not be completed.');
+			setMessage(error instanceof Error && !(error instanceof TypeError)
+				? error.message
+				: !navigator.onLine
+					? 'You are offline. Your booking details are still on this page; reconnect before trying again.'
+					: 'Booking could not be completed.');
 		} finally {
 			setBusy(false);
 		}
 	};
 
-	if (authLoading) return <main className="stay-page"><div className="stay-message" role="status">Checking your account…</div></main>;
+	if (authLoading) return <main className="stay-page"><div className="stay-loading-skeleton" role="status" aria-label="Checking your account"><Skeleton/><Skeleton/><Skeleton/></div></main>;
 	if (!isAuthenticated) return <main className="stay-page">
 		<a className="stay-back" href="/"><ArrowLeft size={17}/> Back to AIR H&amp;L</a>
 		<div className="stay-message" role="status">Sign in to view this stay and continue to booking.</div>
-		{showLogin && <AccountDialog mode="login" onMode={() => undefined} onClose={() => setShowLogin(false)}/>}
+		{showLogin && <AccountDialog mode="login" redirectOnSuccess={false} onMode={() => undefined} onClose={() => setShowLogin(false)}/>}
 		{!showLogin && <button className="primary-btn" onClick={() => setShowLogin(true)}>Sign in to view stay <ArrowRight size={17}/></button>}
 	</main>;
-	if (loadError) return <main className="stay-page"><a className="stay-back" href="/"><ArrowLeft size={17}/> Back to AIR H&amp;L</a><div className="stay-message" role="alert">{loadError}</div></main>;
-	if (!stay) return <main className="stay-page"><div className="stay-message" role="status">Loading stay details…</div></main>;
+	if (loadError) return <main className="stay-page"><a className="stay-back" href="/"><ArrowLeft size={17}/> Back to AIR H&amp;L</a><div className="stay-message" role="alert">{loadError}</div><div className="stay-recovery-actions"><button type="button" onClick={() => { setLoadError(''); setRetryKey(value => value + 1); }}>Try again</button><a href="/">Browse available stays</a></div></main>;
+	if (!stay) return <main className="stay-page"><div className="stay-loading-skeleton" role="status" aria-label="Loading stay details"><Skeleton/><Skeleton/><Skeleton/><Skeleton/></div></main>;
 
 	const mapUrl = stay.latitude !== null && stay.longitude !== null
 		? `https://www.google.com/maps/search/?api=1&query=${stay.latitude},${stay.longitude}`
@@ -280,7 +298,7 @@ export default function StayPage() {
 						<label><span>Phone for Daraja M-Pesa STK Push</span><input type="tel" value={phone} onChange={event => setPhone(event.target.value)} placeholder="+254 7XX XXX XXX" required disabled={paymentState === 'pending' || paymentState === 'paid'}/></label>
 						<p className="booking-note">We’ll send an M-Pesa payment prompt to this number. Enter your M-Pesa PIN on your phone to approve the payment.</p>
 						{booking ? <div className="booking-total"><span>{booking.nights} nights · {booking.guests} {booking.guests === 1 ? 'guest' : 'guests'}</span><strong>Total KSh {booking.total_kes.toLocaleString('en-KE')}</strong></div> : null}
-						<button className="primary-btn" disabled={busy || paymentState === 'pending' || paymentState === 'paid'}>{busy ? 'Please wait…' : paymentState === 'failed' ? 'Try M-Pesa again' : 'Pay with Daraja M-Pesa STK'} <ArrowRight size={17}/></button>
+						<button className="primary-btn" disabled={busy || paymentState === 'pending' || paymentState === 'paid'}>{busy ? 'Please wait…' : paymentState === 'failed' ? 'Try M-Pesa again' : 'Pay now'} <ArrowRight size={17}/></button>
 					</form>
 					{message && <p className={paymentState === 'paid' ? 'booking-message success' : 'booking-message'} role="status">{message}</p>}
 					{booking && paymentState === 'pending' && <p className="booking-note">Booking reference: {booking.id.slice(0, 8).toUpperCase()}</p>}
@@ -288,6 +306,6 @@ export default function StayPage() {
 				</aside>
 			</div>
 		</div>
-		{showLogin && <AccountDialog mode="login" onMode={() => undefined} onClose={() => setShowLogin(false)} />}
+		{showLogin && <AccountDialog mode="login" redirectOnSuccess={false} onMode={() => undefined} onClose={() => setShowLogin(false)} />}
 	</main>;
 }

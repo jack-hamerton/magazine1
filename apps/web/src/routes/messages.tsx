@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useNavigate, useSearchParams } from 'react-router';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
 import { ImagePlus, MapPin, Send } from 'lucide-react';
 import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import supabase from '@/lib/supabase.client';
 
 type Conversation = {
@@ -40,15 +41,24 @@ type ReviewScores = {
 const attachmentTypes = new Map([['image/jpeg', 'image'], ['image/png', 'image'], ['image/webp', 'image'], ['audio/webm', 'audio'], ['audio/mp4', 'audio']]);
 const emptyReviewScores: ReviewScores = { cleanliness: '', security: '', communication: '', value_for_money: '', location: '' };
 
+function isSessionExpired(error: unknown) {
+	return typeof error === 'object' && error !== null && 'status' in error && error.status === 401;
+}
+
+function expiredSessionError() {
+	return Object.assign(new Error('Your session expired. Sign in again to continue.'), { status: 401 });
+}
+
 export default function MessagesPage() {
 	const [searchParams] = useSearchParams();
-	const navigate = useNavigate();
 	const startBookingId = searchParams.get('bookingId') || '';
 	const startSupport = searchParams.get('support') === '1';
 	const [session, setSession] = useState<{ id: string; token: string; role: string } | null>(null);
 	const [conversations, setConversations] = useState<Conversation[]>([]);
 	const [selectedId, setSelectedId] = useState('');
 	const [messages, setMessages] = useState<ChatMessage[]>([]);
+	const [loadedMessagesKey, setLoadedMessagesKey] = useState('');
+	const messagesCache = useRef(new Map<string, ChatMessage[]>());
 	const [attachmentUrls, setAttachmentUrls] = useState<Record<string, string>>({});
 	const [body, setBody] = useState('');
 	const [reviewTarget, setReviewTarget] = useState('');
@@ -57,12 +67,24 @@ export default function MessagesPage() {
 	const [reviewScores, setReviewScores] = useState<ReviewScores>(emptyReviewScores);
 	const [reviewBody, setReviewBody] = useState('');
 	const [loading, setLoading] = useState(true);
+	const [messagesLoading, setMessagesLoading] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState('');
 	const [showLogin, setShowLogin] = useState(false);
 	const [refreshKey, setRefreshKey] = useState(0);
 
 	const selected = useMemo(() => conversations.find(conversation => conversation.key === selectedId) ?? null, [conversations, selectedId]);
+	const currentMessagesKey = selected && session ? `${session.id}:${selected.key}` : '';
+	const sessionErrorMessage = (draft = false) => `Your session expired. Sign in again to continue.${draft ? ' Your message is still in the box.' : ''}`;
+	const appendMessage = (message: ChatMessage) => {
+		if (!currentMessagesKey) return;
+		setMessages(current => {
+			if (current.some(existing => existing.id === message.id)) return current;
+			const next = [...current, message];
+			messagesCache.current.set(currentMessagesKey, next);
+			return next;
+		});
+	};
 
 	useEffect(() => {
 		let active = true;
@@ -97,11 +119,13 @@ export default function MessagesPage() {
 						body: JSON.stringify({ action: 'start', kind: 'support' }),
 					});
 					const startResult = await startResponse.json() as { conversation?: { id: string }; error?: string };
+					if (startResponse.status === 401) throw expiredSessionError();
 					if (!startResponse.ok || !startResult.conversation) throw new Error(startResult.error || 'Conversation could not be started.');
 					startedSupportConversationId = startResult.conversation.id;
 				}
 				const directResponse = await fetch('/api/chat', { headers: { Authorization: `Bearer ${authSession.access_token}` } });
 				const directResult = await directResponse.json() as { conversations?: Omit<Conversation, 'key' | 'check_in' | 'check_out'>[]; error?: string };
+				if (directResponse.status === 401) throw expiredSessionError();
 				if (!directResponse.ok || !directResult.conversations) throw new Error(directResult.error || 'Conversations could not be loaded.');
 				if (!active) return;
 				setSession({ id: activeUser.id, token: authSession.access_token, role: activeUser.role });
@@ -138,7 +162,11 @@ export default function MessagesPage() {
 				setLoading(false);
 			} catch (bookingError) {
 				if (active) {
-					setError('Your conversations could not be loaded.');
+					const expired = isSessionExpired(bookingError);
+					setError(expired
+						? sessionErrorMessage()
+						: !navigator.onLine ? 'You are offline. Reconnect to load conversations; conversations already on screen remain available.' : 'Your conversations could not be loaded. Check your connection and try again.');
+					if (expired) setShowLogin(true);
 					setLoading(false);
 				}
 				console.error('Conversations could not be loaded:', bookingError);
@@ -151,7 +179,11 @@ export default function MessagesPage() {
 	useEffect(() => {
 		if (!selected || !session) return;
 		let active = true;
-		setMessages([]);
+		const cacheKey = `${session.id}:${selected.key}`;
+		const hasCachedMessages = messagesCache.current.has(cacheKey);
+		setLoadedMessagesKey(cacheKey);
+		setMessages(messagesCache.current.get(cacheKey) || []);
+		setMessagesLoading(!hasCachedMessages);
 		const loadMessages = async () => {
 			try {
 				if (selected.kind === 'booking') {
@@ -159,7 +191,7 @@ export default function MessagesPage() {
 						.select('id,booking_id,sender_id,body,attachment_path,attachment_type,created_at')
 						.eq('booking_id', selected.id).order('created_at');
 					if (messageError) throw messageError;
-					if (active) setMessages((data || []).map(message => ({
+					const nextMessages = (data || []).map(message => ({
 						id: message.id,
 						booking: message.booking_id,
 						sender: message.sender_id,
@@ -167,18 +199,30 @@ export default function MessagesPage() {
 						attachment: message.attachment_path,
 						attachment_type: message.attachment_type,
 						created: message.created_at,
-					})));
+					}));
+					messagesCache.current.set(cacheKey, nextMessages);
+					if (active) setMessages(nextMessages);
 				} else {
 					const response = await fetch(`/api/chat?conversationId=${encodeURIComponent(selected.id)}`, {
 						headers: { Authorization: `Bearer ${session.token}` },
 					});
 					const result = await response.json() as { messages?: ChatMessage[]; error?: string };
+					if (response.status === 401) throw expiredSessionError();
 					if (!response.ok || !result.messages) throw new Error(result.error || 'Messages could not be loaded.');
+					messagesCache.current.set(cacheKey, result.messages);
 					if (active) setMessages(result.messages);
 				}
 			} catch (messagesError) {
-				if (active) 				setError('Messages could not be loaded.');
+				if (active) {
+					const expired = isSessionExpired(messagesError);
+					setError(expired
+						? sessionErrorMessage(true)
+						: !navigator.onLine ? 'You are offline. Previously loaded messages stay on screen; reconnect to load newer messages.' : 'Messages could not be loaded. Check your connection and try again.');
+					if (expired) setShowLogin(true);
+				}
 				console.error('Conversation messages could not be loaded:', messagesError);
+			} finally {
+				if (active) setMessagesLoading(false);
 			}
 		};
 		void loadMessages();
@@ -201,7 +245,7 @@ export default function MessagesPage() {
 						id: row.id, booking: row.booking_id, sender: row.sender_id, body: row.body,
 						attachment: row.attachment_path, attachment_type: row.attachment_type, created: row.created_at,
 					};
-					setMessages(current => current.some(existing => existing.id === message.id) ? current : [...current, message]);
+					appendMessage(message);
 				})
 				.subscribe(status => {
 					if (status === 'CHANNEL_ERROR' && active) setError('Live messaging is temporarily disconnected. Refresh to try again.');
@@ -234,6 +278,7 @@ export default function MessagesPage() {
 					headers: { Authorization: `Bearer ${session.token}` },
 				});
 				const result = await response.json() as { targetId?: string; submitted?: boolean; error?: string };
+				if (response.status === 401) throw expiredSessionError();
 				if (!response.ok) throw new Error(result.error || 'Review options could not be loaded.');
 				if (!active) return;
 				setReviewTarget(result.targetId || '');
@@ -292,12 +337,22 @@ export default function MessagesPage() {
 				});
 				const result = await response.json() as { message?: ChatMessage; error?: string };
 				const newMessage = result.message;
+				if (response.status === 401) throw expiredSessionError();
 				if (!response.ok || !newMessage) throw new Error(result.error || 'Your message could not be sent.');
-				setMessages(current => current.some(message => message.id === newMessage.id) ? current : [...current, newMessage]);
+				appendMessage(newMessage);
 			}
 			setBody('');
 		} catch (sendError) {
-			setError(sendError instanceof Error ? sendError.message : 'Your message could not be sent.');
+			if (isSessionExpired(sendError)) {
+				setError(sessionErrorMessage(true));
+				setShowLogin(true);
+			} else {
+				setError(!navigator.onLine
+					? 'You are offline. Your message is still in the box; reconnect and send it again.'
+					: sendError instanceof TypeError
+						? 'The connection was interrupted. Your message is still in the box; try sending it again.'
+						: sendError instanceof Error ? sendError.message : 'Your message could not be sent.');
+			}
 		} finally {
 			setBusy(false);
 		}
@@ -327,10 +382,14 @@ export default function MessagesPage() {
 				}),
 			});
 			const result = await response.json() as { error?: string };
+			if (response.status === 401) throw expiredSessionError();
 			if (!response.ok) throw new Error(result.error || 'Your review could not be submitted. Please try again.');
 			setReviewSubmitted(true);
 		} catch (reviewError) {
-			setError(reviewError instanceof Error ? reviewError.message : 'Your review could not be submitted.');
+			setError(isSessionExpired(reviewError)
+				? sessionErrorMessage()
+				: reviewError instanceof Error ? reviewError.message : 'Your review could not be submitted.');
+			if (isSessionExpired(reviewError)) setShowLogin(true);
 		} finally {
 			setBusy(false);
 		}
@@ -347,10 +406,14 @@ export default function MessagesPage() {
 				body: JSON.stringify({ bookingId: selected.id, status }),
 			});
 			const result = await response.json() as { status?: string; error?: string };
+			if (response.status === 401) throw expiredSessionError();
 			if (!response.ok || result.status !== status) throw new Error(result.error || 'Booking status could not be updated.');
 			setConversations(current => current.map(conversation => conversation.key === selected.key ? { ...conversation, status } : conversation));
 		} catch (statusError) {
-			setError(statusError instanceof Error ? statusError.message : 'Booking status could not be updated.');
+			setError(isSessionExpired(statusError)
+				? sessionErrorMessage()
+				: statusError instanceof Error ? statusError.message : 'Booking status could not be updated.');
+			if (isSessionExpired(statusError)) setShowLogin(true);
 		} finally {
 			setBusy(false);
 		}
@@ -386,7 +449,10 @@ export default function MessagesPage() {
 				throw insertError;
 			}
 		} catch (uploadError) {
-			setError(uploadError instanceof Error ? uploadError.message : 'Attachment could not be sent.');
+			setError(isSessionExpired(uploadError)
+				? sessionErrorMessage()
+				: uploadError instanceof Error ? uploadError.message : 'Attachment could not be sent.');
+			if (isSessionExpired(uploadError)) setShowLogin(true);
 		} finally {
 			setBusy(false);
 		}
@@ -413,8 +479,10 @@ export default function MessagesPage() {
 			} finally {
 				setBusy(false);
 			}
-		}, () => {
-			setError('Location permission was denied or unavailable.');
+		}, positionError => {
+			setError(positionError.code === positionError.PERMISSION_DENIED
+				? 'Location sharing was not allowed. You can still send a message or paste a map link.'
+				: 'Your location could not be found. You can still send a message or paste a map link.');
 			setBusy(false);
 		}, { enableHighAccuracy: false, timeout: 10000 });
 	};
@@ -424,23 +492,23 @@ export default function MessagesPage() {
 		<div className="messages-layout">
 			<aside className="conversation-list">
 				<h1>{session?.role === 'admin' ? 'Support inbox' : 'Your conversations'}</h1>
-				{loading ? <p>Loading conversations…</p> : conversations.length ? conversations.map(conversation => <button key={conversation.key} className={selectedId === conversation.key ? 'conversation-option active' : 'conversation-option'} onClick={() => setSelectedId(conversation.key)}>
+				{loading ? <div className="conversation-skeleton" role="status" aria-label="Loading conversations"><Skeleton/><Skeleton/><Skeleton/></div> : conversations.length ? conversations.map(conversation => <button key={conversation.key} className={selectedId === conversation.key ? 'conversation-option active' : 'conversation-option'} onClick={() => { setSelectedId(conversation.key); setError(''); }}>
 					<strong>{conversation.kind === 'booking' ? `Booking ${conversation.id.slice(0, 8).toUpperCase()}` : 'AIR H&L Support'}</strong>
 					<span>{conversation.kind === 'booking' ? `${conversation.check_in} – ${conversation.check_out}` : `Chat with ${conversation.other_party_name}`}</span>
 					<small>{conversation.status.replace('_', ' ')}</small>
-				</button>) : <p>Your booking and support conversations will appear here.</p>}
+				</button>) : <div className="messages-empty-state"><p>No conversations yet. After a booking is confirmed, you can message your host.</p><a className="conversation-support-link" href="/messages?support=1">Start a support conversation</a></div>}
 			</aside>
 			<section className="message-panel">
 				{selected ? <>
 					<header className="message-header"><div><strong>{selected.kind === 'booking' ? `Booking ${selected.id.slice(0, 8).toUpperCase()}` : 'AIR H&L Support'}</strong><span>{selected.kind === 'booking' ? `${selected.check_in} – ${selected.check_out}` : `Chat with ${selected.other_party_name}`}</span></div><div className="message-header-actions"><span className="listing-status">{selected.status.replace('_', ' ')}</span>{selected.kind === 'booking' && selected.guest === session?.id && selected.status === 'confirmed' && <button type="button" className="booking-status-action" onClick={() => void updateBookingStatus('checked_in')} disabled={busy}>Confirm check-in</button>}{selected.kind === 'booking' && selected.guest === session?.id && selected.status === 'checked_in' && <button type="button" className="booking-status-action" onClick={() => void updateBookingStatus('checked_out')} disabled={busy}>Confirm checkout</button>}</div></header>
 					<div className="message-stream" aria-live="polite">
-						{messages.map(message => <article key={message.id} className={message.sender === session?.id ? 'chat-message own' : 'chat-message'}>
+						{messagesLoading || loadedMessagesKey !== currentMessagesKey ? <div className="message-skeleton" role="status" aria-label="Loading messages"><Skeleton/><Skeleton/><Skeleton/></div> : messages.map(message => <article key={message.id} className={message.sender === session?.id ? 'chat-message own' : 'chat-message'}>
 							{message.body && <p>{message.body}</p>}
 							{message.attachment && attachmentUrls[message.id] && message.attachment_type === 'image' && <img src={attachmentUrls[message.id]} alt="Shared in the booking conversation"/>}
 							{message.attachment && attachmentUrls[message.id] && message.attachment_type === 'audio' && <audio controls src={attachmentUrls[message.id]}/>}
 							<time>{new Date(message.created).toLocaleString()}</time>
 						</article>)}
-						{!messages.length && <p className="messages-empty">Write a message to start the conversation.</p>}
+						{!messagesLoading && loadedMessagesKey === currentMessagesKey && !messages.length && <p className="messages-empty">No messages yet. Send your first message below to start the conversation.</p>}
 					</div>
 					<form className="message-composer" onSubmit={sendMessage}>
 						<input value={body} onChange={event => setBody(event.target.value)} maxLength={5000} placeholder="Write a message…" aria-label="Message" disabled={busy}/>
@@ -448,10 +516,10 @@ export default function MessagesPage() {
 							<label className="chat-action" title="Attach a photo or voice note"><ImagePlus size={18}/><input type="file" accept="image/jpeg,image/png,image/webp,audio/webm,audio/mp4" onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void sendAttachment(file); event.currentTarget.value = ''; }} disabled={busy}/></label>
 							<button className="chat-action" type="button" onClick={() => void shareLocation()} aria-label="Share current location" title="Share current location" disabled={busy}><MapPin size={18}/></button>
 						</>}
-						<button className="chat-send" type="submit" disabled={busy || !body.trim()} aria-label="Send message"><Send size={17}/></button>
+						<button className="chat-send" type="submit" disabled={busy || !body.trim()} aria-label={busy ? 'Sending message' : 'Send message'}>{busy ? '…' : <Send size={17}/>}</button>
 					</form>
 					{selected.kind === 'booking' && selected.status === 'checked_out' && (reviewSubmitted
-						? <p className="review-thanks">Thank you for sharing your experience.</p>
+						? <div className="review-thanks" role="status"><strong>Thank you for sharing your experience.</strong><span>Your review is saved and will help future guests choose their stay.</span></div>
 						: reviewTarget && <form className="booking-review" onSubmit={submitReview}>
 							<h2>How was your stay?</h2>
 							<label>Overall rating<select value={reviewRating} onChange={event => setReviewRating(Number(event.target.value))}>{[5, 4, 3, 2, 1].map(score => <option key={score} value={score}>{score} / 5</option>)}</select></label>
@@ -466,19 +534,15 @@ export default function MessagesPage() {
 							<button className="primary-btn" type="submit" disabled={busy}>Submit review</button>
 						</form>
 					)}
-				</> : <div className="messages-empty">{error || 'Choose a conversation to view messages.'}</div>}
+				</> : <div className="messages-empty">{loading ? 'Loading your conversations…' : error || 'Choose a conversation to view messages.'}{error && <button type="button" className="messages-retry" onClick={() => setRefreshKey(value => value + 1)}>Try again</button>}</div>}
 				{error && selected && <p className="messages-error" role="alert">{error}</p>}
 			</section>
 		</div>
 		{showLogin && <AccountDialog
 			mode="login"
 			onMode={() => undefined}
-			onClose={() => {
-				setShowLogin(false);
-				void supabase.auth.getSession().then(({ data }) => {
-					if (!data.session) navigate(-1);
-				});
-			}}
+			redirectOnSuccess={false}
+			onClose={() => setShowLogin(false)}
 			onSuccess={() => setRefreshKey(value => value + 1)}
 		/>}
 	</main>;

@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/hooks/use-auth';
 import { entireCountryDestination, stayDestinationGroups, type StayDestination } from '@/lib/kenya-destinations';
 import { businessDescription } from '@/lib/site-copy';
@@ -55,6 +56,69 @@ type ListingSearchRow = Omit<Stay, 'photos' | 'price' | 'pricingMode' | 'rating'
 type GoodToKnow = 'Guest favourites' | 'Free cancellation' | 'Pets allowed';
 const goodToKnowOptions: GoodToKnow[] = ['Guest favourites', 'Free cancellation', 'Pets allowed'];
 
+function isStay(value: unknown): value is Stay {
+  if (!value || typeof value !== 'object') return false;
+  const stay = value as Record<string, unknown>;
+  return typeof stay.id === 'string'
+    && typeof stay.name === 'string'
+    && typeof stay.city === 'string'
+    && typeof stay.county === 'string'
+    && typeof stay.category === 'string'
+    && typeof stay.description === 'string'
+    && typeof stay.price === 'number'
+    && (stay.pricingMode === 'per_night' || stay.pricingMode === 'per_guest_night')
+    && typeof stay.rating === 'number'
+    && typeof stay.reviews === 'number'
+    && Array.isArray(stay.photos) && stay.photos.every(photo => typeof photo === 'string')
+    && typeof stay.bedrooms === 'number'
+    && typeof stay.beds === 'number'
+    && typeof stay.bathrooms === 'number'
+    && typeof stay.maxGuests === 'number'
+    && Array.isArray(stay.amenities) && stay.amenities.every(amenity => typeof amenity === 'string');
+}
+
+function readCachedStays(key: string): Stay[] | null {
+  try {
+    const stored = window.sessionStorage.getItem(key);
+    if (!stored) return null;
+    const cached: unknown = JSON.parse(stored);
+    if (Array.isArray(cached) && cached.every(isStay)) return cached;
+    window.sessionStorage.removeItem(key);
+    return null;
+  } catch (error) {
+    console.warn('Cached stays could not be read:', error);
+    return null;
+  }
+}
+
+function cacheStays(key: string, stays: Stay[]) {
+  try {
+    window.sessionStorage.setItem(key, JSON.stringify(stays));
+  } catch (error) {
+    console.warn('Stays could not be cached for offline use:', error);
+  }
+}
+
+function normalizeDestination(value: string) {
+  return value.toLowerCase().replace(/\s+county$/, '').replace(/[^a-z0-9]/g, '');
+}
+
+function editDistance(left: string, right: string) {
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let leftIndex = 1; leftIndex <= left.length; leftIndex += 1) {
+    const current = [leftIndex];
+    for (let rightIndex = 1; rightIndex <= right.length; rightIndex += 1) {
+      current[rightIndex] = Math.min(
+        current[rightIndex - 1] + 1,
+        previous[rightIndex] + 1,
+        previous[rightIndex - 1] + (left[leftIndex - 1] === right[rightIndex - 1] ? 0 : 1),
+      );
+    }
+    previous = current;
+  }
+  return previous[right.length];
+}
+
 const imageUrl = (id: string, width: number) =>
   `https://images.unsplash.com/${id}?auto=format&fit=crop&w=${width}&q=85`;
 
@@ -86,9 +150,13 @@ export function MagazineApp() {
   const [appliedCheckIn, setAppliedCheckIn] = useState('');
   const [appliedCheckOut, setAppliedCheckOut] = useState('');
   const [appliedGuests, setAppliedGuests] = useState<number | null>(null);
-  const [guests, setGuests] = useState('2 guests');
+  const [guests, setGuests] = useState('1 guest');
   const [search, setSearch] = useState('');
   const [searchValidation, setSearchValidation] = useState('');
+  const [searchValidationField, setSearchValidationField] = useState<'checkIn' | 'checkOut' | ''>('');
+  const [searchRetry, setSearchRetry] = useState(0);
+  const [slowSearch, setSlowSearch] = useState(false);
+  const [loadedSearch, setLoadedSearch] = useState('');
   const [saved, setSaved] = useState<string[]>([]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountPanel, setAccountPanel] = useState<'login' | 'signup' | null>(null);
@@ -110,6 +178,7 @@ export function MagazineApp() {
     let active = true;
     const loadListings = async () => {
       setLoadingStays(true);
+      setSlowSearch(false);
       setListingError('');
       const params = new URLSearchParams({
         location: search,
@@ -117,13 +186,19 @@ export function MagazineApp() {
         checkOut: appliedCheckOut,
       });
       if (appliedGuests !== null) params.set('guests', String(appliedGuests));
+      const cacheKey = `airhl:public-stays:${params.toString()}`;
+      const cachedStays = readCachedStays(cacheKey);
+      if (cachedStays) {
+        setStays(cachedStays);
+        setLoadedSearch(search);
+      }
       try {
         const response = await fetch(`/api/listings/search?${params}`, { cache: 'no-store' });
         const result = await response.json() as { listings?: ListingSearchRow[]; error?: string };
         if (!response.ok || !result.listings) throw new Error(result.error || 'We could not load stays right now.');
         const listings = result.listings;
       if (active) {
-        setStays(listings.map(listing => ({
+        const nextStays = listings.map(listing => ({
           id: listing.id,
           name: listing.name,
           city: listing.city,
@@ -140,20 +215,32 @@ export function MagazineApp() {
           maxGuests: Number(listing.max_guests) || 1,
           amenities: Array.isArray(listing.amenities) ? listing.amenities : [],
           photos: listing.photos.length ? listing.photos : [imageUrl('photo-1510414842594-a61c69b5ae57', 760)],
-        })));
+        }));
+        setStays(nextStays);
+        setLoadedSearch(search);
+        cacheStays(cacheKey, nextStays);
         setListingError('');
         setLoadingStays(false);
       }
       } catch (error) {
         if (active) {
-          setListingError(error instanceof Error ? error.message : 'We could not load stays right now. Please try again later.');
+          const reason = !navigator.onLine || error instanceof TypeError
+            ? 'The connection was interrupted. Check your internet; stays already loaded on this device remain available.'
+            : error instanceof Error ? error.message : 'We could not load stays right now.';
+          setListingError(reason);
           setLoadingStays(false);
         }
       }
     };
     void loadListings();
     return () => { active = false; };
-  }, [appliedCheckIn, appliedCheckOut, appliedGuests, search]);
+  }, [appliedCheckIn, appliedCheckOut, appliedGuests, search, searchRetry]);
+
+  useEffect(() => {
+    if (!loadingStays) return;
+    const timer = window.setTimeout(() => setSlowSearch(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [appliedCheckIn, appliedCheckOut, appliedGuests, loadingStays, search, searchRetry]);
 
   useEffect(() => {
     if (!stays.some(stay => stay.photos.length > 1)) return;
@@ -174,9 +261,33 @@ export function MagazineApp() {
   }, [stays]);
 
   const baseStays = useMemo(() => stays.filter(stay => {
-    const matchesLocation = !search || `${stay.city} ${stay.county} ${stay.name}`.toLowerCase().includes(search.toLowerCase());
+    const matchesLocation = !loadedSearch || `${stay.city} ${stay.county} ${stay.name}`.toLowerCase().includes(loadedSearch.toLowerCase());
     return matchesLocation;
-  }), [search, stays]);
+  }), [loadedSearch, stays]);
+
+  const searchSuggestions = useMemo(() => {
+    const query = normalizeDestination(loadedSearch);
+    if (!query || query.length < 3) return [];
+    const destinations = new Map<string, StayDestination>();
+    for (const destination of stayDestinationGroups.flatMap(group => group.options)) {
+      const key = normalizeDestination(destination.searchValue || destination.name);
+      if (key && !destinations.has(key)) destinations.set(key, destination);
+    }
+    const maxDistance = query.length >= 5 ? 2 : 1;
+    const matches = [...destinations.values()]
+      .map(destination => ({
+        destination,
+        distance: editDistance(query, normalizeDestination(destination.searchValue || destination.name)),
+      }))
+      .filter(suggestion => suggestion.distance > 0 && suggestion.distance <= maxDistance)
+      .sort((left, right) => left.distance - right.distance)
+      .slice(0, 3);
+    if (matches.length) return matches;
+    return (stayDestinationGroups.find(group => group.name.startsWith('Popular'))?.options ?? [])
+      .filter(destination => normalizeDestination(destination.searchValue || destination.name) !== query)
+      .slice(0, 3)
+      .map(destination => ({ destination, distance: 0 }));
+  }, [loadedSearch]);
 
   const amenityCounts = useMemo(() => Object.fromEntries(
     amenityGroups.flatMap(group => group.options).map(option => [option, baseStays.filter(stay => hasAmenity(stay.amenities, option)).length]),
@@ -219,6 +330,32 @@ export function MagazineApp() {
     setSelectedGoodToKnow([]);
     setSelectedAmenities([]);
   };
+
+  const retryListingSearch = () => {
+    setSlowSearch(false);
+    setSearchRetry(value => value + 1);
+  };
+
+  const broadenSearch = () => {
+    setCheckIn('');
+    setCheckOut('');
+    setAppliedCheckIn('');
+    setAppliedCheckOut('');
+    setAppliedGuests(null);
+    setSearch('');
+    setLocation('');
+    setSelectedDestination(null);
+    setSlowSearch(false);
+    setSearchRetry(value => value + 1);
+  };
+
+  const searchSuggestedDestination = (destination: StayDestination) => {
+    setLocation(destination.label);
+    setSelectedDestination(destination);
+    setSearch(destination.searchValue);
+    setSearchValidation('');
+    setSearchValidationField('');
+  };
   const activeFilterCount = Number(minimumPrice !== '') + Number(maximumPrice !== '') + Number(minimumRating !== '')
     + selectedPropertyTypes.length + selectedSleeps.length + selectedGoodToKnow.length + selectedAmenities.length;
 
@@ -236,17 +373,26 @@ export function MagazineApp() {
     setSelectedDestination(destination);
     setDestinationOpen(false);
     setSearchValidation('');
+    setSearchValidationField('');
   };
 
   const submitSearch = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSearchValidation('');
+    setSearchValidationField('');
     if (Boolean(checkIn) !== Boolean(checkOut)) {
-      setSearchValidation('Choose both check-in and check-out dates.');
+      const missingField = checkIn ? 'checkOut' : 'checkIn';
+      setSearchValidation(missingField === 'checkIn'
+        ? 'Choose a check-in date to go with your check-out date.'
+        : 'Choose a check-out date to go with your check-in date.');
+      setSearchValidationField(missingField);
+      document.getElementById(missingField === 'checkIn' ? 'search-check-in' : 'search-check-out')?.focus();
       return;
     }
     if (checkIn && checkOut <= checkIn) {
-      setSearchValidation('Check-out must be after check-in.');
+      setSearchValidation('Choose a check-out date after your check-in date.');
+      setSearchValidationField('checkOut');
+      document.getElementById('search-check-out')?.focus();
       return;
     }
     setSearch(selectedDestination && location === (selectedDestination.id === entireCountryDestination.id ? 'Kenya' : selectedDestination.label)
@@ -255,7 +401,7 @@ export function MagazineApp() {
     setDestinationOpen(false);
     setAppliedCheckIn(checkIn);
     setAppliedCheckOut(checkOut);
-    setAppliedGuests(Number.parseInt(guests, 10) || 2);
+    setAppliedGuests(Number.parseInt(guests, 10) || 1);
     document.getElementById('stays')?.scrollIntoView({ behavior: 'smooth' });
   };
 
@@ -264,6 +410,7 @@ export function MagazineApp() {
     setSelectedDestination(null);
     setSearch(destination);
     setSearchValidation('');
+    setSearchValidationField('');
     setDestinationOpen(false);
     document.getElementById('stays')?.scrollIntoView({ behavior: 'smooth' });
   };
@@ -278,7 +425,7 @@ export function MagazineApp() {
     }));
   };
   const stayDetailsUrl = (stay: Stay) => {
-    const requestedGuests = appliedGuests ?? (Number.parseInt(guests, 10) || 2);
+    const requestedGuests = appliedGuests ?? (Number.parseInt(guests, 10) || 1);
     return `/stays/${stay.id}?checkIn=${encodeURIComponent(appliedCheckIn)}&checkOut=${encodeURIComponent(appliedCheckOut)}&guests=${requestedGuests}`;
   };
   const handleStayClick = (event: React.MouseEvent<HTMLAnchorElement>, stay: Stay) => {
@@ -382,11 +529,13 @@ export function MagazineApp() {
             </div>
             <label className="search-field">
               <span><CalendarDays size={15} /> CHECK IN</span>
-              <input type="date" aria-label="Check-in date" min={new Date().toISOString().slice(0, 10)} value={checkIn} onChange={event => setCheckIn(event.target.value)} />
+              <input id="search-check-in" type="date" aria-label="Check-in date" aria-invalid={searchValidationField === 'checkIn'} aria-describedby={searchValidationField === 'checkIn' ? 'search-date-error' : undefined} min={new Date().toISOString().slice(0, 10)} value={checkIn} onChange={event => { setCheckIn(event.target.value); setSearchValidation(''); setSearchValidationField(''); }} />
+              {searchValidationField === 'checkIn' && <small className="field-validation" id="search-date-error">{searchValidation}</small>}
             </label>
             <label className="search-field">
               <span><CalendarDays size={15} /> CHECK OUT</span>
-              <input type="date" aria-label="Check-out date" min={checkIn || new Date().toISOString().slice(0, 10)} value={checkOut} onChange={event => setCheckOut(event.target.value)} />
+              <input id="search-check-out" type="date" aria-label="Check-out date" aria-invalid={searchValidationField === 'checkOut'} aria-describedby={searchValidationField === 'checkOut' ? 'search-date-error' : undefined} min={checkIn || new Date().toISOString().slice(0, 10)} value={checkOut} onChange={event => { setCheckOut(event.target.value); setSearchValidation(''); setSearchValidationField(''); }} />
+              {searchValidationField === 'checkOut' && <small className="field-validation" id="search-date-error">{searchValidation}</small>}
             </label>
             <label className="search-field guest-field">
               <span><Users size={15} /> GUESTS</span>
@@ -398,7 +547,7 @@ export function MagazineApp() {
             <button className="search-submit" type="submit"><Search size={18} /><span>Search stays</span></button>
           </form>
           <p className="search-availability-note">Choose check-in and check-out dates to show stays available for your whole trip. Booked and host-blocked dates are excluded.</p>
-          {searchValidation && <p className="search-validation" role="alert">{searchValidation}</p>}
+          {searchValidation && !searchValidationField && <p className="search-validation" role="alert">{searchValidation}</p>}
         </section>
 
         <section className="stays-section section-wrap" id="stays">
@@ -472,10 +621,37 @@ export function MagazineApp() {
             </div>
             </section>
             <div className="stays-results">
-              {search && <div className="results-note"><MapPin size={14} /> Showing stays for <strong>{search}</strong><button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Clear search</button></div>}
-              {listingError ? <div className="no-results"><MapPin size={22} /><h3>Stays are getting ready.</h3><p>{listingError}</p></div>
-              : loadingStays ? <div className="no-results" role="status"><p>Loading available stays…</p></div>
-              : visibleStays.length ? <div className="stay-grid">
+              {listingError && !stays.length ? <div className="no-results state-panel error-state" role="alert">
+                <MapPin size={22} /><h3>{listingError.startsWith('You are offline') ? 'You are offline.' : 'We could not load stays.'}</h3>
+                <p>{listingError} Check your connection, then try again.</p>
+                <button onClick={retryListingSearch}>Try again</button>
+              </div>
+              : loadingStays && !stays.length ? <>
+                {slowSearch && <div className="search-progress" role="status">
+                  <span className="search-progress-track"><span/></span>
+                  <p>This is taking longer than usual. Try a broader search.</p>
+                  <button onClick={broadenSearch}>Broaden search</button>
+                </div>}
+                <div className="stay-grid stay-skeleton-grid" role="status" aria-label="Loading available stays">
+                  {Array.from({ length: 4 }, (_, index) => <article className="stay-card" aria-hidden="true" key={index}>
+                    <Skeleton className="stay-skeleton-image"/>
+                    <div className="stay-details stay-skeleton-details"><Skeleton/><Skeleton/><Skeleton/><Skeleton/></div>
+                  </article>)}
+                </div>
+              </>
+              : <>
+              {loadedSearch && <div className="results-note"><MapPin size={14} /> Showing stays for <strong>{loadedSearch}</strong><button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Clear search</button></div>}
+              {listingError && <div className="state-callout error-state" role="alert">
+                <strong>We could not refresh these stays.</strong>
+                <span>{listingError} Showing the stays already loaded. Retry when you are ready.</span>
+                <button onClick={retryListingSearch}>Try again</button>
+              </div>}
+              {loadingStays && <div className="search-progress" role="status">
+                <span className="search-progress-track"><span/></span>
+                <p>{slowSearch ? 'This is taking longer than usual. Your current stays remain available.' : `Searching ${search || 'all stays'}...`}</p>
+                {slowSearch && <button onClick={broadenSearch}>Broaden search</button>}
+              </div>}
+              {visibleStays.length ? <div className="stay-grid">
             {visibleStays.map(stay => (
               <article className="stay-card" key={stay.id}>
                 <div className="stay-image-wrap">
@@ -505,7 +681,20 @@ export function MagazineApp() {
                 </div>
               </article>
             ))}
-              </div> : <div className="no-results"><MapPin size={22} /><h3>{search ? 'No stays in that search just yet.' : 'No stays are published yet.'}</h3><p>{search ? 'Try another destination or explore all available stays.' : 'New verified listings will appear here as hosts join AIR H&L.'}</p>{search && <button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Show all stays</button>}</div>}
+              </div> : baseStays.length > 0 ? <div className="no-results state-panel">
+                <MapPin size={22}/><h3>No stays match these filters.</h3><p>Clear a few filters to see more available stays.</p>
+                <button onClick={clearFilters}>Clear filters</button>
+              </div> : loadedSearch ? <div className="no-results state-panel">
+                <MapPin size={22}/><h3>No stays found for “{loadedSearch}”.</h3><p>Check the spelling or try one of these destinations instead.</p>
+                {searchSuggestions.length > 0 && <div className="destination-corrections" aria-label="Suggested destinations">
+                  {searchSuggestions.map(({ destination }) => <button key={destination.id} onClick={() => searchSuggestedDestination(destination)}>{destination.name}</button>)}
+                </div>}
+                <button onClick={() => { setSearch(''); setLocation(''); setSelectedDestination(null); }}>Show all stays</button>
+              </div> : <div className="no-results state-panel">
+                <MapPin size={22}/><h3>No stays are published yet.</h3><p>Verified listings will appear here as local hosts join AIR H&amp;L.</p>
+                <a href="#host">Learn how to host</a>
+              </div>}
+              </>}
             </div>
           </div>
         </section>

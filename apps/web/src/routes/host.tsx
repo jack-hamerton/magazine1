@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { ArrowRight, BadgeCheck, Building2, LogOut, Upload } from 'lucide-react';
 import { BrandLogo } from '@/components/brand-logo';
 import { AccountDialog } from '@/components/home/account-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
 import { useAuth } from '@/hooks/use-auth';
 import { stayDestinationGroups } from '@/lib/kenya-destinations';
 import { listingAmenityGroups } from '@/lib/stay-filters';
@@ -46,6 +47,10 @@ export default function HostPage() {
 	const [editingPayoutPhone, setEditingPayoutPhone] = useState(false);
 	const [photoPreviews, setPhotoPreviews] = useState<PhotoPreview[]>([]);
 	const [payoutPhone, setPayoutPhone] = useState('');
+	const requestSignIn = () => {
+		setAccountMode('login');
+		setShowLogin(true);
+	};
 
 	useEffect(() => () => {
 		photoPreviews.forEach(photo => URL.revokeObjectURL(photo.url));
@@ -129,7 +134,9 @@ export default function HostPage() {
 			} catch (loadError) {
 				if (active) {
 					console.error('Supabase host centre load failed:', loadError);
-					setError(hostLoadErrorMessage(loadError));
+					setError(!navigator.onLine
+						? 'You are offline. Your host details already loaded on this device remain visible. Reconnect and refresh to check for updates.'
+						: hostLoadErrorMessage(loadError));
 					setLoading(false);
 				}
 			}
@@ -146,7 +153,7 @@ export default function HostPage() {
 		const { data: sessionData } = await supabase.auth.getSession();
 		const token = sessionData.session?.access_token;
 		if (!token) {
-			setShowLogin(true);
+			requestSignIn();
 			setBusy(false);
 			return;
 		}
@@ -157,6 +164,10 @@ export default function HostPage() {
 				body: JSON.stringify({ phone: payoutPhone }),
 			});
 			const result = await response.json() as { error?: string; phone?: string };
+			if (response.status === 401) {
+				requestSignIn();
+				throw new Error('Your session expired. Sign in again; your payout number is still in the form.');
+			}
 			if (!response.ok) throw new Error(result.error || 'Your M-Pesa payout number could not be saved.');
 			const savedPhone = result.phone || payoutPhone;
 			setPayoutPhone(savedPhone);
@@ -181,7 +192,7 @@ export default function HostPage() {
 			if (sessionError) throw sessionError;
 			const token = sessionData.session?.access_token;
 			if (!token) {
-				setShowLogin(true);
+				requestSignIn();
 				return;
 			}
 			const uploads = ['nationalId', 'selfie', 'ownership', 'kraPin'].map(field => form.get(field)).filter((file): file is File => file instanceof File && file.size > 0);
@@ -200,6 +211,10 @@ export default function HostPage() {
 				throw new Error('The connection was interrupted. Refresh your host centre and check whether your application is pending before trying again.');
 			}
 			const result = await response.json() as { error?: string };
+			if (response.status === 401) {
+				requestSignIn();
+				throw new Error('Your session expired. Sign in again; your application documents are still selected.');
+			}
 			if (!response.ok) throw new Error(result.error || 'Host application could not be submitted.');
 			setNotice('Your documents are submitted for review. We will update your host status after verification.');
 			setRefreshKey(value => value + 1);
@@ -220,7 +235,10 @@ export default function HostPage() {
 			const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
 			if (sessionError) throw sessionError;
 			const token = sessionData.session?.access_token;
-			if (!token) throw new Error('Sign in again before adding a property.');
+			if (!token) {
+				requestSignIn();
+				return;
+			}
 
 			const form = new FormData(formElement);
 			const photoField = formElement.elements.namedItem('photos');
@@ -241,6 +259,10 @@ export default function HostPage() {
 				body: form,
 			});
 			const submitResult = await submitResponse.json() as { error?: string };
+			if (submitResponse.status === 401) {
+				requestSignIn();
+				throw new Error('Your session expired. Sign in again; your property details and photos are still on this page.');
+			}
 			if (!submitResponse.ok) throw new Error(submitResult.error || 'Property could not be published.');
 			setNotice('Property published and available to guests.');
 			formElement.reset();
@@ -257,7 +279,7 @@ export default function HostPage() {
 		const { data: sessionData } = await supabase.auth.getSession();
 		const token = sessionData.session?.access_token;
 		if (!token) {
-			setShowLogin(true);
+			requestSignIn();
 			return;
 		}
 		setBusy(true);
@@ -269,6 +291,10 @@ export default function HostPage() {
 				body: JSON.stringify({ listingId }),
 			});
 			const result = await response.json() as { error?: string };
+			if (response.status === 401) {
+				requestSignIn();
+				throw new Error('Your session expired. Sign in again to publish this property.');
+			}
 			if (!response.ok) throw new Error(result.error || 'Property could not be published.');
 			setNotice('Property published and available to guests.');
 			setRefreshKey(value => value + 1);
@@ -283,7 +309,7 @@ export default function HostPage() {
 		event.preventDefault();
 		const { data: sessionData } = await supabase.auth.getSession();
 		if (!sessionData.session) {
-			setShowLogin(true);
+			requestSignIn();
 			return;
 		}
 		const form = new FormData(event.currentTarget);
@@ -305,8 +331,13 @@ export default function HostPage() {
 			if (error) throw error;
 			setNotice('Unavailable dates saved.');
 			setRefreshKey(value => value + 1);
-		} catch {
-			setError('Those dates could not be blocked. Check the date range and try again.');
+		} catch (error) {
+			if (error && typeof error === 'object' && 'status' in error && error.status === 401) {
+				requestSignIn();
+				setError('Your session expired. Sign in again; your selected dates are still on this page.');
+			} else {
+				setError('Those dates could not be blocked. Check the date range and try again.');
+			}
 		}
 		setBusy(false);
 	};
@@ -335,14 +366,14 @@ export default function HostPage() {
 			<span className="eyebrow">WELCOME TO HOSTING</span>
 			<h1>Your place has a place here.</h1>
 			<p className="host-page-lede">Share a welcoming stay with travellers exploring Kenya.</p>
-			{loading ? <div className="host-panel">Loading your host centre…</div>
+			{loading && !profile ? <div className="host-panel host-loading-skeleton" role="status" aria-label="Loading host centre"><Skeleton/><Skeleton/><Skeleton/><Skeleton/></div>
 				: error && !profile ? <div className="host-panel" role="alert">{error}<button className="host-submit-link" onClick={() => { setError(''); setLoading(true); setRefreshKey(value => value + 1); }}>Try again</button><button className="host-submit-link" onClick={() => { setAccountMode('login'); setShowLogin(true); }}>Sign in again</button></div>
 					: !profile ? <div className="host-panel">
 						<p>Create an account to apply as a host. After your identity and property documents are approved, you can publish your stay.</p>
 						<button className="primary-btn" onClick={() => { setAccountMode('signup'); setShowLogin(true); }}>Create host account <ArrowRight size={16}/></button>
 						<button className="host-submit-link" onClick={() => { setAccountMode('login'); setShowLogin(true); }}>Already have an account? Sign in</button>
 					</div>
-						: !profile.email_verified ? <div className="host-panel"><h2>Verify your email first</h2><p>Host applications are available after email verification. Check your inbox for the Supabase verification code.</p><button className="primary-btn" onClick={() => setShowLogin(true)}>Account settings <ArrowRight size={16}/></button></div>
+						: !profile.email_verified ? <div className="host-panel"><h2>Verify your email first</h2><p>Host applications are available after email verification. Check your inbox for the Supabase verification code.</p><button className="primary-btn" onClick={requestSignIn}>Sign in again <ArrowRight size={16}/></button></div>
 							: profile.host_status !== 'approved' && profile.host_status !== 'suspended' ? <section className="host-panel">
 								<h2>{profile.host_status === 'pending' ? 'Your application is being reviewed.' : 'Become a verified host.'}</h2>
 								<p>{profile.host_status === 'pending' ? 'Our team will review your identity and ownership documents.' : 'Upload your identity and proof of ownership or lease for review.'}</p>
@@ -362,7 +393,7 @@ export default function HostPage() {
 									<button className="primary-btn" disabled={busy}>{busy ? 'Submitting…' : 'Submit for verification'} <ArrowRight size={16}/></button>
 								</form>}
 							</section>
-								: profile.host_status === 'suspended' ? <section className="host-panel"><h2>Host access is suspended.</h2><p>Please contact AIR H&amp;L support if you believe this is a mistake.</p></section>
+								: profile.host_status === 'suspended' ? <section className="host-panel"><h2>Host access is suspended.</h2><p>Your host tools are paused while this is reviewed. If you think this is a mistake, contact support and include your account email.</p><a className="host-submit-link" href="/messages?support=1">Contact AIR H&amp;L support</a></section>
 								: <div className="host-dashboard">
 									<div className="host-dashboard-heading"><div><h2><BadgeCheck size={23}/> Verified Host</h2><p>Manage your properties and keep your listings up to date.</p><p className="host-private-contact">Admin contact phone: {profile.host_contact_phone || profile.phone}. Only you and AIR H&amp;L administrators can see it.</p></div><span className="host-status-pill">APPROVED</span></div>
 									<section className="host-panel">
@@ -385,7 +416,7 @@ export default function HostPage() {
 										{bookings.length ? <div className="host-listings">{bookings.map(booking => <article key={booking.id}>
 											<div><strong>{booking.listing_name}</strong><span>Check-in {booking.check_in} · Check-out {booking.check_out} · {booking.guests} {booking.guests === 1 ? 'guest' : 'guests'}</span></div>
 											<span className={`listing-status status-${booking.status}`}>{booking.status.replace('_', ' ')}</span>
-										</article>)}</div> : <p>No confirmed guest bookings yet.</p>}
+										</article>)}</div> : <p>No confirmed guest bookings yet. Confirmed reservations will appear here automatically.</p>}
 									</section>
 									{listings.some(listing => listing.status === 'published') && <section className="host-panel">
 										<h3><Building2 size={18}/> Availability calendar</h3>
@@ -442,7 +473,8 @@ export default function HostPage() {
 								</div>}
 			{error && profile && <div className="host-inline-message error" role="alert">{error}</div>}
 			{notice && <div className="host-inline-message success" role="status">{notice}</div>}
+			{loading && profile && <div className="host-inline-message" role="status">Refreshing your host centre. Your current details stay visible.</div>}
 		</div>
-		{showLogin && <AccountDialog mode={accountMode} hostIntent onMode={setAccountMode} onClose={() => setShowLogin(false)} onSuccess={() => setRefreshKey(value => value + 1)}/>}
+		{showLogin && <AccountDialog mode={accountMode} hostIntent redirectOnSuccess={false} onMode={setAccountMode} onClose={() => setShowLogin(false)} onSuccess={() => setRefreshKey(value => value + 1)}/>}
 	</main>;
 }
